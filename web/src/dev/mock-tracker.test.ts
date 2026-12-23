@@ -946,10 +946,23 @@ describe('tracker mock: agent keys', () => {
     expect((await agentCall('astra', 'PATCH', '/workspace', { agentCompletion: 'direct' })).status).toBe(403)
   })
 
-  test('agents edit fields only as assignee or reporter, assign only themselves on their reports, never complete under review', async () => {
+  test('delegated completion allows open to Done without granting control of another issue', async () => {
+    const done = await statusNamed('Done')
+    const canceled = await statusNamed('Canceled')
+    const issue = (await call('POST', '/issues', { title: 'Triage', type: 'task' })).body as Issue
+    const path = `/issues/${issue.id}`
+    const grant = { 'X-Mock-Scopes': 'tracker:write,tracker:complete' }
+    expect((await agentCall('astra', 'PATCH', path, { statusId: done.id })).status).toBe(403)
+    expect((await agentCall('astra', 'PATCH', path, { statusId: canceled.id }, grant)).status).toBe(403)
+    expect((await agentCall('astra', 'PATCH', path, { statusId: done.id, assigneeSub: MOCK_PEOPLE.sam.sub }, grant)).status).toBe(403)
+    expect((await agentCall('astra', 'PATCH', path, { statusId: done.id }, grant)).body.statusId).toBe(done.id)
+    expect((await agentCall('astra', 'PATCH', path, { statusId: issue.statusId }, grant)).status).toBe(403)
+  })
+
+  test('agents edit fields, assign only themselves on their reports and need a grant to complete under review', async () => {
     const done = await statusNamed('Done')
     const apt2 = await issueNamed('APT-2')
-    expect((await agentCall('astra', 'PATCH', `/issues/${apt2.id}`, { priority: 'high' })).status).toBe(403)
+    expect((await agentCall('astra', 'PATCH', `/issues/${apt2.id}`, { priority: 'high' })).body.priority).toBe('high')
     // Commenting and raising questions work on any issue.
     expect((await agentCall('astra', 'POST', `/issues/${apt2.id}/comments`, { body: 'Looks related to APT-15.' })).status).toBe(201)
     const apt19 = await issueNamed('APT-19')

@@ -47,7 +47,7 @@ func (a *API) routes() []routeDefinition {
 		{"GET /issues", false, false, a.issueList, "Filter issues; list rows include delegator, activeRun and openRequestCount.", false},
 		{"POST /issues", true, false, a.issueCreate, "Create an issue; you are its reporter. You may assign it to yourself.", false},
 		{"GET /issues/{id}", false, false, a.issueGet, "Read current fields, updatedAt and blocking issues before editing.", false},
-		{"PATCH /issues/{id}", true, false, a.issuePatch, "Edit any issue's fields and move it among open statuses; changing the assignee, closing or reopening needs you to be assignee or reporter. Send expectedUpdatedAt to avoid overwriting changes.", false},
+		{"PATCH /issues/{id}", true, false, a.issuePatch, "Edit any issue and move it among open statuses. Reassigning, closing or reopening requires being assignee or reporter, except for delegated completion (tracker:complete). Send expectedUpdatedAt to avoid overwriting changes.", false},
 		{"DELETE /issues/{id}", true, true, a.issueDelete, "", false},
 		{"GET /issues/{id}/timeline", false, false, a.timeline, "Read comments, activities, runs and requests.", false},
 		{"POST /issues/{id}/comments", true, false, a.commentCreate, "Discuss any issue; @handle mentions a registered agent.", false},
@@ -132,10 +132,15 @@ be addressed to agents. Approval and review are answered only by people.
 
 Finishing succeeded is refused while an approval of the run is open: resolve
 or withdraw it first. Under review, success opens a review to your delegator
-(or owner) and withdraws open questions. Do not set a completed status yourself.
-Only a person's approval completes the issue; rejection arrives as an answer.
-Under direct you may set a completed status yourself; finishing a run alone
-never changes issue status. Failed/canceled runs withdraw all open requests.
+(or owner) and withdraws open questions. A person's approval completes the
+issue; rejection arrives as an answer. Under direct you may complete issues
+you reported or are assigned. Finishing a run alone never changes issue status.
+Failed/canceled runs withdraw all open requests.
+
+A key explicitly granted tracker:complete in addition to tracker:write may
+PATCH any open issue to a completed status, even under review. Check GET /me
+for the scopes. This does not answer reviews, change run behavior, or grant
+permission to reassign, cancel or reopen issues.
 
 ## Safe retries and conflicts
 

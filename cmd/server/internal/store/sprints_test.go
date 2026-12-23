@@ -93,7 +93,7 @@ func TestSprintLedgerInvariant(t *testing.T) {
 			case 3:
 				patch.SprintID = Field[string]{Present: true}
 			}
-			item, err = tx.PatchIssue(item.ID, patch, actor.Person, nil)
+			item, err = tx.PatchIssue(item.ID, patch, actor, nil)
 			require.NoError(t, err)
 			items[index] = item
 			assertLedgerRecount(t, tx, a.ID)
@@ -147,9 +147,9 @@ func TestSprintLifecycleAndFrozenLedger(t *testing.T) {
 		require.ErrorAs(t, err, &conflict)
 		require.Equal(t, 409, conflict.Status)
 		now = now.Add(time.Hour)
-		_, err = tx.PatchIssue(done.ID, IssuePatch{StatusID: field(completedID)}, actor.Person, nil)
+		_, err = tx.PatchIssue(done.ID, IssuePatch{StatusID: field(completedID)}, actor, nil)
 		require.NoError(t, err)
-		_, err = tx.PatchIssue(canceled.ID, IssuePatch{StatusID: field(canceledID)}, actor.Person, nil)
+		_, err = tx.PatchIssue(canceled.ID, IssuePatch{StatusID: field(canceledID)}, actor, nil)
 		require.NoError(t, err)
 		assertLedgerRecount(t, tx, a.ID)
 		now = now.Add(time.Hour)
@@ -170,13 +170,13 @@ func TestSprintLifecycleAndFrozenLedger(t *testing.T) {
 		var events int
 		require.NoError(t, tx.SQL.QueryRowContext(tx.Context, `SELECT count(*) FROM tracker_sprint_event WHERE sprint_id=$1`, a.ID).Scan(&events))
 		now = now.Add(time.Hour)
-		_, err = tx.PatchIssue(done.ID, IssuePatch{Estimate: field("XL"), StatusID: field(statuses[0].ID)}, actor.Person, nil)
+		_, err = tx.PatchIssue(done.ID, IssuePatch{Estimate: field("XL"), StatusID: field(statuses[0].ID)}, actor, nil)
 		require.NoError(t, err)
 		require.NoError(t, tx.DeleteIssue(done.ID, actor))
 		var after int
 		require.NoError(t, tx.SQL.QueryRowContext(tx.Context, `SELECT count(*) FROM tracker_sprint_event WHERE sprint_id=$1`, a.ID).Scan(&after))
 		require.Equal(t, events, after)
-		_, err = tx.PatchIssue(canceled.ID, IssuePatch{SprintID: Field[string]{Present: true}}, actor.Person, nil)
+		_, err = tx.PatchIssue(canceled.ID, IssuePatch{SprintID: Field[string]{Present: true}}, actor, nil)
 		var fieldErr *domain.FieldError
 		require.ErrorAs(t, err, &fieldErr)
 		require.Equal(t, "sprintId", fieldErr.Path)
@@ -212,22 +212,22 @@ func TestSprintLineageAndCarryOverConflict(t *testing.T) {
 		require.NoError(t, err)
 		child, err := tx.CreateIssue(IssueCreate{Title: "Child", Type: "task", SprintID: &a.ID}, actor, nil)
 		require.NoError(t, err)
-		_, err = tx.PatchIssue(child.ID, IssuePatch{ParentID: field(story.ID)}, actor, nil)
+		_, err = tx.PatchIssue(child.ID, IssuePatch{ParentID: field(story.ID)}, domain.Actor{Person: actor}, nil)
 		require.NoError(t, err)
-		_, err = tx.PatchIssue(child.ID, IssuePatch{SprintID: field(b.ID)}, actor, nil)
+		_, err = tx.PatchIssue(child.ID, IssuePatch{SprintID: field(b.ID)}, domain.Actor{Person: actor}, nil)
 		var fieldErr *domain.FieldError
 		require.ErrorAs(t, err, &fieldErr)
 		require.Equal(t, "sprintId", fieldErr.Path)
-		_, err = tx.PatchIssue(story.ID, IssuePatch{SprintID: field(a.ID)}, actor, nil)
+		_, err = tx.PatchIssue(story.ID, IssuePatch{SprintID: field(a.ID)}, domain.Actor{Person: actor}, nil)
 		require.Error(t, err)
-		_, err = tx.PatchIssue(child.ID, IssuePatch{Type: field("epic"), ParentID: Field[string]{Present: true}}, actor, nil)
+		_, err = tx.PatchIssue(child.ID, IssuePatch{Type: field("epic"), ParentID: Field[string]{Present: true}}, domain.Actor{Person: actor}, nil)
 		require.Error(t, err)
 		// A reparented intermediate node must check its descendants, not just itself.
 		root, err := tx.CreateIssue(IssueCreate{Title: "Root", Type: "task"}, actor, nil)
 		require.NoError(t, err)
 		_, err = tx.CreateIssue(IssueCreate{Title: "Deep", Type: "task", ParentID: &root.ID, SprintID: &b.ID}, actor, nil)
 		require.NoError(t, err)
-		_, err = tx.PatchIssue(root.ID, IssuePatch{ParentID: field(story.ID)}, actor, nil)
+		_, err = tx.PatchIssue(root.ID, IssuePatch{ParentID: field(story.ID)}, domain.Actor{Person: actor}, nil)
 		require.ErrorAs(t, err, &fieldErr)
 		require.Equal(t, "sprintId", fieldErr.Path)
 		_, err = tx.StartSprint(a.ID)
@@ -311,7 +311,7 @@ func TestSprintChartsTimezoneAndProject(t *testing.T) {
 			}
 		}
 		now = sprintClock("2026-11-02T15:00:00Z") // midnight Tokyo, must fall on day two
-		_, err = tx.PatchIssue(a.ID, IssuePatch{StatusID: field(done)}, actor.Person, nil)
+		_, err = tx.PatchIssue(a.ID, IssuePatch{StatusID: field(done)}, actor, nil)
 		require.NoError(t, err)
 		now = now.Add(time.Hour)
 		chart, err := tx.Burndown(s.ID, "points", project.ID)
@@ -324,7 +324,7 @@ func TestSprintChartsTimezoneAndProject(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, *issues.Points[0].Scope)
 		// Current project membership controls historical chart attribution.
-		_, err = tx.PatchIssue(a.ID, IssuePatch{ProjectID: Field[string]{Present: true}}, actor.Person, nil)
+		_, err = tx.PatchIssue(a.ID, IssuePatch{ProjectID: Field[string]{Present: true}}, actor, nil)
 		require.NoError(t, err)
 		chart, err = tx.Burndown(s.ID, "points", project.ID)
 		require.NoError(t, err)
@@ -489,7 +489,7 @@ func TestSprintVelocityMixedLengthsAndRounding(t *testing.T) {
 			_, err = tx.StartSprint(s.ID)
 			require.NoError(t, err)
 			now = start.Add(time.Hour)
-			_, err = tx.PatchIssue(issue.ID, IssuePatch{StatusID: field(done)}, actor, nil)
+			_, err = tx.PatchIssue(issue.ID, IssuePatch{StatusID: field(done)}, domain.Actor{Person: actor}, nil)
 			require.NoError(t, err)
 			now = start.AddDate(0, 0, 7*fixture.weeks-1)
 			_, err = tx.CloseSprint(s.ID, nil, actor)

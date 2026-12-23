@@ -172,6 +172,34 @@ func TestExternalAgentRoutesAndLastSeen(t *testing.T) {
 		require.Contains(t, string(refused), `"error":"forbidden"`, name)
 	}
 	rawCall(t, h, bearer, "PATCH", "/issues/"+done.ID, "", []byte(`{"title":"Retitled while done"}`), 200)
+	// Two keys for the same handle: only the one granted completion may
+	// finish someone else's open issue, without taking it or acting as a person.
+	delegate := assertion(scopeRead, scopeWrite, "tracker:complete")
+	path := "/issues/" + unrelated.ID
+	complete := []byte(`{"statusId":"` + status["completed"] + `"}`)
+	rawCall(t, h, bearer, "PATCH", path, "", complete, 403)
+	rawCall(t, h, assertion("tracker:complete"), "PATCH", path, "", complete, 403)
+	rawCall(t, h, delegate, "POST", "/issues", "", []byte(`{"title":"Not a transition","type":"task","statusId":"`+status["completed"]+`"}`), 403)
+	rawCall(t, h, delegate, "PATCH", path, "", []byte(`{"statusId":"`+status["completed"]+`","assigneeSub":"owner"}`), 403)
+	rawCall(t, h, delegate, "PATCH", path, "", []byte(`{"statusId":"`+status["canceled"]+`"}`), 403)
+	rawCall(t, h, delegate, "PATCH", path, "", []byte(`{"statusId":"`+status["completed"]+`","expectedUpdatedAt":"2000-01-01T00:00:00Z"}`), 409)
+	canceled := call[domain.Issue](h, "admin", "POST", "/issues", map[string]string{"title": "Canceled", "type": "task", "statusId": status["canceled"]}, 201)
+	rawCall(t, h, delegate, "PATCH", "/issues/"+canceled.ID, "", complete, 403)
+	rawCall(t, h, delegate, "PATCH", path, "", complete, 200)
+	rawCall(t, h, delegate, "PATCH", path, "", []byte(`{"statusId":"`+status["started"]+`"}`), 403)
+	finished := call[domain.Issue](h, "admin", "GET", path, nil, 200)
+	require.Equal(t, status["completed"], finished.StatusID)
+	require.NotNil(t, finished.CompletedAt)
+	require.Nil(t, finished.Assignee)
+	require.Equal(t, unrelated.Reporter.Sub, finished.Reporter.Sub)
+	timeline := call[items[domain.TimelineItem]](h, "admin", "GET", path+"/timeline", nil, 200)
+	var completions []string
+	for _, entry := range timeline.Items {
+		if a := entry.Activity; a != nil && a.Field == "status" && a.To == status["completed"] {
+			completions = append(completions, a.Actor.Sub)
+		}
+	}
+	require.Equal(t, []string{"agent:" + agent.ID}, completions)
 	rawCall(t, h, bearer, "POST", "/issues/"+unrelated.ID+"/comments", "", []byte(`{"body":"Allowed discussion"}`), 201)
 	for _, to := range []string{``, `,"to":null`} {
 		data := rawCall(t, h, bearer, "POST", "/issues/"+unrelated.ID+"/requests", "", []byte(`{"kind":"question","title":"Question"`+to+`}`), 201)
@@ -190,8 +218,11 @@ func TestExternalAgentRoutesAndLastSeen(t *testing.T) {
 	} {
 		rawCall(t, h, bearer, route.method, route.path, "", []byte(route.body), 403)
 	}
+	open := call[domain.Issue](h, "admin", "POST", "/issues", map[string]string{"title": "Still open", "type": "task"}, 201)
 	call[domain.Agent](h, "admin", "PATCH", "/agents/"+agent.ID, map[string]bool{"disabled": true}, 200)
 	rawCall(t, h, bearer, "GET", "/me", "", nil, 403)
+	disabled := rawCall(t, h, delegate, "PATCH", "/issues/"+open.ID, "", complete, 403)
+	require.Contains(t, string(disabled), `"error":"key_subject"`)
 }
 
 func TestAgentGuideAndOpenAPIShapes(t *testing.T) {

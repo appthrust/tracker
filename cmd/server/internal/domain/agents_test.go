@@ -11,6 +11,8 @@ import (
 func TestCollaborationAuthorization(t *testing.T) {
 	person := Actor{Person: Person{Sub: "pat"}, Kind: "person"}
 	agent := Actor{Person: Person{Sub: "agent:a"}, Kind: "agent", AgentID: "a", Key: true}
+	delegate := agent
+	delegate.Scopes = []string{"tracker:write", "tracker:complete"}
 	admin := person
 	admin.Role = "Admin"
 	key := admin
@@ -26,6 +28,11 @@ func TestCollaborationAuthorization(t *testing.T) {
 		{"agent cannot complete", agent, SetStatus, Target{Category: "completed", AgentCompletion: "review"}, false},
 		{"direct completion", agent, SetStatus, Target{Category: "completed", AgentCompletion: "direct"}, true},
 		{"other status", agent, SetStatus, Target{Category: "started", AgentCompletion: "review"}, true},
+		{"delegated completion", delegate, CompleteAny, Target{}, true},
+		{"no delegation", agent, CompleteAny, Target{}, false},
+		{"no delegated control", delegate, ControlIssue, Target{OwnerSub: person.Sub}, false},
+		{"no delegated approval", delegate, AnswerRequest, Target{OwnerSub: agent.Sub, RequestKind: "approval"}, false},
+		{"no delegated review", delegate, AnswerRequest, Target{OwnerSub: agent.Sub, RequestKind: "review"}, false},
 		{"self assignment own report", agent, AssignAgent, Target{OwnerSub: "agent:a", ReporterSub: "agent:a"}, true},
 		{"cannot pull backlog", agent, AssignAgent, Target{OwnerSub: "agent:a", ReporterSub: "pat"}, false},
 		{"cannot assign another agent", agent, AssignAgent, Target{OwnerSub: "agent:b", ReporterSub: "agent:a"}, false},

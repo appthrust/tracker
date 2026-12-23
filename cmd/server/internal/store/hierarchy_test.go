@@ -89,7 +89,7 @@ func TestHierarchyDerivationAndProgress(t *testing.T) {
 			})
 		}
 		next := create("epic", "", "")
-		_, err = tx.PatchIssue(story.ID, IssuePatch{ParentID: field(next.ID)}, actor.Person, nil)
+		_, err = tx.PatchIssue(story.ID, IssuePatch{ParentID: field(next.ID)}, actor, nil)
 		require.NoError(t, err)
 		item, err := tx.Issue(subtask.ID)
 		require.NoError(t, err)
@@ -100,7 +100,7 @@ func TestHierarchyDerivationAndProgress(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, &progress, item.Progress)
 		}
-		_, err = tx.PatchIssue(subtask.ID, IssuePatch{StatusID: field(statuses[5].ID)}, actor.Person, nil)
+		_, err = tx.PatchIssue(subtask.ID, IssuePatch{StatusID: field(statuses[5].ID)}, actor, nil)
 		require.NoError(t, err)
 		item, err = tx.Issue(story.ID)
 		require.NoError(t, err)
@@ -154,20 +154,20 @@ func TestHierarchyValidation(t *testing.T) {
 			{"epic with parent", epic.ID, "parentId", IssuePatch{ParentID: field(task.ID)}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				_, err := tx.PatchIssue(tc.id, tc.patch, actor, nil)
+				_, err := tx.PatchIssue(tc.id, tc.patch, domain.Actor{Person: actor}, nil)
 				var invalid *domain.FieldError
 				require.ErrorAs(t, err, &invalid)
 				require.Equal(t, tc.path, invalid.Path)
 			})
 		}
-		item, err := tx.PatchIssue(task.ID, IssuePatch{Type: field("epic"), ParentID: Field[string]{Present: true}}, actor, nil)
+		item, err := tx.PatchIssue(task.ID, IssuePatch{Type: field("epic"), ParentID: Field[string]{Present: true}}, domain.Actor{Person: actor}, nil)
 		require.NoError(t, err)
 		require.Nil(t, item.Parent)
 		require.Equal(t, &domain.Progress{}, item.Progress)
-		item, err = tx.PatchIssue(story.ID, IssuePatch{ParentID: Field[string]{Present: true}}, actor, nil)
+		item, err = tx.PatchIssue(story.ID, IssuePatch{ParentID: Field[string]{Present: true}}, domain.Actor{Person: actor}, nil)
 		require.NoError(t, err)
 		require.Nil(t, item.Epic)
-		_, err = tx.PatchIssue(epic.ID, IssuePatch{Type: field("story")}, actor, nil)
+		_, err = tx.PatchIssue(epic.ID, IssuePatch{Type: field("story")}, domain.Actor{Person: actor}, nil)
 		require.NoError(t, err)
 		return nil
 	}))

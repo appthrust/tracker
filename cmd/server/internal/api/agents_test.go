@@ -137,7 +137,7 @@ func TestAgentLeaseWaitingAndDisabledBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		pending, err := tx.CreateRequest(assigned.ID, store.RequestCreate{Kind: "question", Title: "Before reassignment", RunID: &next.ID}, actor, nil)
 		require.NoError(t, err)
-		_, err = tx.PatchIssue(assigned.ID, store.IssuePatch{AssigneeSub: store.Field[string]{Present: true}}, person.Person, nil)
+		_, err = tx.PatchIssue(assigned.ID, store.IssuePatch{AssigneeSub: store.Field[string]{Present: true}}, person, nil)
 		require.NoError(t, err)
 		canceled, err := tx.Run(next.ID)
 		require.NoError(t, err)

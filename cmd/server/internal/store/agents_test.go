@@ -154,7 +154,7 @@ func TestReviewApprovalUpdatesPersonAttributionAndSprintLedger(t *testing.T) {
 	require.NoError(t, db.InWorkspace(t.Context(), "agents", true, func(tx *Tx) error {
 		sprint, err := tx.CreateSprint(SprintCreate{StartsOn: new("2026-11-11"), LengthWeeks: new(1)})
 		require.NoError(t, err)
-		_, err = tx.PatchIssue(issue.ID, IssuePatch{Estimate: field("M"), SprintID: field(sprint.ID)}, person.Person, nil)
+		_, err = tx.PatchIssue(issue.ID, IssuePatch{Estimate: field("M"), SprintID: field(sprint.ID)}, person, nil)
 		require.NoError(t, err)
 		_, err = tx.StartSprint(sprint.ID)
 		require.NoError(t, err)

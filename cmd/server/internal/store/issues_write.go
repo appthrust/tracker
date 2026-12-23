@@ -269,7 +269,7 @@ func (t *Tx) CreateIssue(input IssueCreate, actor domain.Person, assignee *domai
 	}
 	return t.Issue(item.ID)
 }
-func (t *Tx) PatchIssue(id string, input IssuePatch, actor domain.Person, assignee *domain.Person) (domain.Issue, error) {
+func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee *domain.Person) (domain.Issue, error) {
 	old, err := t.Issue(id)
 	if err != nil {
 		return old, err
@@ -278,7 +278,7 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, actor domain.Person, assign
 	if old.Assignee != nil {
 		owner = old.Assignee.Sub
 	}
-	who := domain.Actor{Person: actor, Kind: domain.ActorKind(actor.Sub)}
+	actor := who.Person
 	if !domain.Can(who, domain.EditIssue, domain.Target{}) {
 		return old, httpx.Forbidden()
 	}
@@ -387,16 +387,20 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, actor domain.Person, assign
 		if err != nil {
 			return item, invalid("Status must belong to this workspace")
 		}
-		if err := t.completionAllowed(actor, after.Category); err != nil {
-			return item, err
-		}
-		if item.StatusID != old.StatusID && !control {
+		delegated := item.StatusID != old.StatusID && after.Category == "completed" && domain.Can(who, domain.CompleteAny, domain.Target{})
+		if item.StatusID != old.StatusID && (!control || delegated) {
 			before, err := t.Status(old.StatusID)
 			if err != nil {
 				return item, err
 			}
-			if closed(before.Category) || closed(after.Category) {
+			delegated = delegated && !closed(before.Category)
+			if !control && !delegated && (closed(before.Category) || closed(after.Category)) {
 				return item, httpx.Forbidden()
+			}
+		}
+		if !delegated && after.Category == "completed" {
+			if err := t.completionAllowed(actor, after.Category); err != nil {
+				return item, err
 			}
 		}
 		if item.StatusID != old.StatusID {

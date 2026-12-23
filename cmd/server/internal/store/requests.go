@@ -143,7 +143,7 @@ func (t *Tx) AnswerRequest(id string, input RequestAnswer, actor domain.Actor) (
 		if completed == "" {
 			return request, httpx.Conflict("The workspace has no completed status")
 		}
-		if _, err := t.PatchIssue(request.Issue.ID, IssuePatch{StatusID: Field[string]{Present: true, Value: &completed}}, actor.Person, nil); err != nil {
+		if _, err := t.PatchIssue(request.Issue.ID, IssuePatch{StatusID: Field[string]{Present: true, Value: &completed}}, actor, nil); err != nil {
 			return request, err
 		}
 	}

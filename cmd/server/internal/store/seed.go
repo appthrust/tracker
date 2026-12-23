@@ -85,7 +85,7 @@ func (s *Store) SeedDev(ctx context.Context, workspace string) error {
 			n := i + 1
 			if n%5 != 0 {
 				parent := stories[n%4].ID
-				if _, err := tx.PatchIssue(issue.ID, IssuePatch{ParentID: Field[string]{Present: true, Value: &parent}}, admin.Person, nil); err != nil {
+				if _, err := tx.PatchIssue(issue.ID, IssuePatch{ParentID: Field[string]{Present: true, Value: &parent}}, admin, nil); err != nil {
 					return err
 				}
 			}

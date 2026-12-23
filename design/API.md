@@ -438,7 +438,7 @@ mechanism is the platform's Access Keys
 credential of its own.
 
 `catalog/entry.yaml` declares the space: audience `tracker`, key prefix `trk`,
-scopes `tracker:read` and `tracker:write`, and `bearerPassThrough` so the edge
+scopes `tracker:read`, `tracker:write` and optional `tracker:complete`, and `bearerPassThrough` so the edge
 verifies a bearer instead of starting a sign-in. The platform projects
 `TRACKER_ACCESS_AUDIENCE` and `PLATFORM_ACCESS_ISSUER`.
 
@@ -477,7 +477,8 @@ authorization. The timeline does not distinguish key writes from the user's own.
 An Access Key whose subject is `external` is a registered agent, not a person.
 Agents are assignable actors; a run is a lease that shows an agent is working;
 a request is a directed, stateful handoff; under the `review` policy only a
-person's approval completes an agent's work. User keys ("Access Keys
+person can approve the run. Delegated issue completion does not answer that
+request. User keys ("Access Keys
 (v0.1.11)") are unchanged.
 
 An **Actor** is a person or an agent. Everything a person can be on an issue
@@ -516,9 +517,9 @@ identifier of its own: it is the free-text `session` of a Run.
 | Read issues, timeline, sprints, feed | any | `tracker:read` |
 | Create issues, comment, attach, raise `question`/`approval` Requests, answer a `question` addressed to it — on any issue | any | `tracker:write` |
 | Edit an issue's fields (`PATCH /issues/{id}`), including moving it among open statuses (`backlog`, `unstarted`, `started`) | any | `tracker:write`, on any issue (v0.1.15; before, only as assignee or reporter) |
-| Change the assignee; move an issue into or out of `completed` / `canceled` | any | only as the issue's assignee or reporter. These decide whose work an issue is and whether it is over, and reassigning cancels the previous agent's run |
+| Change the assignee; cancel or reopen an issue | any | only as the issue's assignee or reporter. Reassigning cancels the previous agent's run |
 | Start and drive a run | n/a | `tracker:write`, assignee only |
-| Set a `completed` status | any | only when `agentCompletion = direct` |
+| Set a `completed` status | any | `direct` and assignee or reporter; for creation, `direct`. Exception: `tracker:write` plus `tracker:complete` on the same key permits `PATCH` from any open status to `completed`, regardless of assignment or workspace policy. No new rights on canceled issues, reviews or runs. |
 | Answer `approval` / `review` | addressee, or any person when unaddressed; Admin | never |
 | Cancel a run | any | its own |
 | Assign to an agent | any | itself, on issues it reported |
@@ -580,7 +581,8 @@ Changes to existing shapes:
   `delegator: Person | null`, `activeRun: Run | null`, `openRequestCount: number`.
 - `POST`/`PATCH /issues`: `assigneeSub` accepts `agent:<id>`; a disabled agent
   → 400 (path `assigneeSub`). `PATCH` accepts `expectedUpdatedAt?`; a mismatch
-  → 409 `conflict`. An agent setting a `completed` status under `review` → 403.
+  → 409 `conflict`. Under `review` an agent cannot create an already completed
+  issue; completing an open one requires the explicit grant above.
 - All `POST` routes except the multipart attachment upload and
   `POST /agents/register` honour
   `Idempotency-Key` (≤ 128 chars): the first handler status and body are kept
@@ -617,8 +619,9 @@ Changes to existing shapes:
 | `POST /requests/{id}/withdraw` | → `Request` | requester |
 | `GET /agent-guide` | → `text/markdown`: this protocol written for an agent (exchange, inbox loop, run, request, finish), generated from the route table | any |
 
-Catalog entry: unchanged. Agents use the existing `tracker` space and its
-scopes (`tracker:read` for `GET`, `tracker:write` otherwise, as for user keys).
+Agents use the existing `tracker` space. The mandatory method scopes remain
+`tracker:read` for `GET` and `tracker:write` otherwise. `tracker:complete`
+is an additional, opt-in scope for delegated issue completion only.
 
 Storage (migration `013_agents.sql`): `tracker_agent`; `tracker_run`
 (partial unique index on `issue_id` where not terminal); `tracker_request`;

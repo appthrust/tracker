@@ -49,7 +49,7 @@ func (t *Tx) seedAgents(people []domain.Person, statuses []domain.Status, projec
 	} {
 		setClock(at(f.offset))
 		person := agents[f.handle].Person()
-		issue, err := t.PatchIssue(fmt.Sprintf("APT-%d", f.number), IssuePatch{AssigneeSub: Field[string]{Present: true, Value: &person.Sub}}, people[f.delegator], &person)
+		issue, err := t.PatchIssue(fmt.Sprintf("APT-%d", f.number), IssuePatch{AssigneeSub: Field[string]{Present: true, Value: &person.Sub}}, domain.Actor{Person: people[f.delegator]}, &person)
 		if err != nil {
 			return err
 		}

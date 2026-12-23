@@ -68,6 +68,7 @@ const (
 	Create           Action = "create"
 	EditIssue        Action = "edit_issue"
 	ControlIssue     Action = "control_issue"
+	CompleteAny      Action = "complete_open_issue"
 	ManageWorkspace  Action = "manage_workspace"
 	DeleteIssue      Action = "delete_issue"
 	EditComment      Action = "edit_comment"
@@ -123,9 +124,11 @@ func Can(actor Actor, action Action, target Target) bool {
 		return actor.Sub == target.OwnerSub || (!agent && (target.OwnerSub == "" || admin))
 	case WithdrawRequest:
 		return actor.Sub == target.OwnerSub
+	case CompleteAny:
+		// A separate grant on this key, not a property of the agent or its owner.
+		return agent && actor.Key && slices.Contains(actor.Scopes, "tracker:write") &&
+			slices.Contains(actor.Scopes, "tracker:complete")
 	case ControlIssue:
-		// Reassigning, closing and reopening decide whose work an issue is and
-		// whether it is over. An agent decides that only for its own issues.
 		return !agent || actor.Sub == target.OwnerSub || actor.Sub == target.ReporterSub
 	case ManageSprint:
 		return !agent

@@ -22,6 +22,8 @@ spec:
         description: Read issues, epics, comments, projects, sprints and views
       - name: tracker:write
         description: Create and edit issues, epics, comments, projects and sprints as the key's user
+      - name: tracker:complete
+        description: With tracker:write, let an agent complete any open issue without review
       defaultTTL: 720h0m0s
       maxTTL: 8760h0m0s
   components:

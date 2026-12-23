@@ -84,7 +84,7 @@ func (a *API) issuePatch(s *request) (any, int, error) {
 			return nil, 0, err
 		}
 	}
-	item, err := s.tx.PatchIssue(s.r.PathValue("id"), input, s.actor.Person, assignee)
+	item, err := s.tx.PatchIssue(s.r.PathValue("id"), input, s.actor, assignee)
 	return &item, 200, err
 }
 func (a *API) issueDelete(s *request) (any, int, error) {

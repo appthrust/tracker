@@ -1352,9 +1352,8 @@ async function updateIssue(issue: StoredIssue, request: Request): Promise<Respon
   const known = ['title', 'description', 'type', 'priority', 'statusId', 'assigneeSub', 'labelIds', 'parentId', 'blocks', 'dueOn', 'report', 'projectId', 'estimate', 'sprintId', 'expectedUpdatedAt']
   const unknownKey = Object.keys(input).find((key) => !known.includes(key))
   if (unknownKey) return invalid(unknownKey, `unknown field ${unknownKey}`)
-  // An agent edits an issue's fields only as its assignee or reporter.
   const caller = who()
-  if (caller.agent && issue.assignee?.sub !== caller.actor.sub && issue.reporter.sub !== caller.actor.sub) return forbidden()
+  const controls = !caller.agent || issue.assignee?.sub === caller.actor.sub || issue.reporter.sub === caller.actor.sub
   if ('expectedUpdatedAt' in input) {
     if (typeof input.expectedUpdatedAt !== 'string') return invalid('expectedUpdatedAt', 'expectedUpdatedAt must be an RFC 3339 timestamp')
     if (input.expectedUpdatedAt !== issue.updatedAt) return conflict('the issue changed since it was read; reload it and apply the change again')
@@ -1367,9 +1366,17 @@ async function updateIssue(issue: StoredIssue, request: Request): Promise<Respon
   if ('type' in input && !ISSUE_TYPES.includes(input.type as IssueType)) return invalid('type', 'unknown type')
   if ('priority' in input && !PRIORITIES.includes(input.priority as Priority)) return invalid('priority', 'unknown priority')
   if ('statusId' in input && !state.statuses.some((status) => status.id === input.statusId)) return invalid('statusId', 'unknown status')
-  if ('statusId' in input && input.statusId !== issue.statusId && completionRefused(input.statusId as string)) return forbidden()
+  if (caller.agent && typeof input.statusId === 'string') {
+    const before = categoryOf(issue.statusId)
+    const after = categoryOf(input.statusId)
+    const wasClosed = before === 'completed' || before === 'canceled'
+    const delegated = !wasClosed && after === 'completed' && caller.scopes.includes('tracker:complete')
+    if (!delegated && completionRefused(input.statusId)) return forbidden()
+    if (!controls && !delegated && input.statusId !== issue.statusId && (wasClosed || after === 'completed' || after === 'canceled')) return forbidden()
+  }
   if ('assigneeSub' in input && input.assigneeSub !== null && typeof input.assigneeSub !== 'string') return invalid('assigneeSub', 'assigneeSub must be a string or null')
   const assigneeChanged = 'assigneeSub' in input && (input.assigneeSub ?? null) !== (issue.assignee?.sub ?? null)
+  if (assigneeChanged && !controls) return forbidden()
   const assigned = !assigneeChanged ? undefined : typeof input.assigneeSub === 'string' ? resolveAssignee(input.assigneeSub, issue.reporter.sub) : { assignee: null, delegator: null }
   if (assigned instanceof Response) return assigned
   if ('labelIds' in input && (!isStringArray(input.labelIds) || input.labelIds.some((id) => !state.labels.some((label) => label.id === id)))) return invalid('labelIds', 'unknown label')
@@ -1861,7 +1868,7 @@ function agentGuide(): string {
     ['POST /issues/{id}/runs', '`{ session?, note? }` starts a run on an issue assigned to you. The lease is 10 minutes.'],
     ['POST /runs/{id}/heartbeat', '`{ note? }` renews the lease; say what you are doing in the note. A 409 means the run ended or stalled: stop and start a fresh run.'],
     ['POST /issues/{id}/requests', '`{ kind: "question" | "approval", title, body?, options?, to?, runId? }`. Omit `to` to ask your delegator; `to: null` asks any person. With `runId` the run waits until every request is answered.'],
-    ['POST /runs/{id}/finish', '`{ outcome: "succeeded" | "failed", summary, links? }`. Under the review policy a success opens a review for your delegator; only their approval completes the issue.'],
+    ['POST /runs/{id}/finish', '`{ outcome: "succeeded" | "failed", summary, links? }`. Under the review policy a success opens a review for your delegator; only a person can approve it.'],
     ['POST /runs/{id}/cancel', 'Give up a run (yours, or a stalled one).'],
     ['GET /events?after=<seq>', 'Every change in commit order; keep the last `next` as your cursor.'],
   ]
@@ -1871,6 +1878,7 @@ function agentGuide(): string {
     `Exchange your Access Key for an assertion (\`apth access-keys exchange\`), then call \`${BASE}\` with \`Authorization: Bearer <assertion>\`. \`GET\` needs \`tracker:read\`; every other method \`tracker:write\`. Send an \`Idempotency-Key\` header on every \`POST\` so a retry never acts twice.`,
     '',
     `Completion policy of this workspace: \`${state.workspace.agentCompletion}\`.`,
+    'With tracker:write and tracker:complete an agent may move any open issue to completed, even under review.',
     '',
     '| Route | What it does |',
     '| --- | --- |',

@@ -125,8 +125,13 @@ the sprint ledger. Admins may set `agentCompletion: "direct"` on the workspace
 to allow agents to set completed statuses themselves. Finishing a run alone
 never changes issue status. Agents may edit the fields of any issue and move it
 among open statuses; reassigning, closing and reopening need the agent to be the
-issue's assignee or reporter. Comments, attachments and questions/approvals can
-involve any issue.
+issue's assignee or reporter. For a trusted triage agent, a Project admin
+can issue an external key with `--scope tracker:complete` in addition to
+`--scope tracker:read --scope tracker:write`. That key can move any open
+issue to Done with `PATCH /issues/{id}`, even under `review`. The timeline
+records the agent. This does not allow answering reviews or grant extra
+assignment, cancellation or reopening rights. Other keys are unchanged.
+Comments, attachments and questions/approvals can involve any issue.
 
 `GET /api/tracker/v1/agent-guide` serves the full protocol as Markdown; its route
 inventory uses the handler registration table. The public `openapi.json` includes
@@ -178,14 +183,14 @@ a required BuildKit secret, never through build arguments or committed files.
 
 ## Catalog and release
 
-The next app release is **0.1.17**, also recorded in `web/package.json`.
+The next app release is **0.1.20**, also recorded in `web/package.json`.
 `catalog/entry.yaml` carries no committed version: the first tag (`v0.1.0`)
 created `versions[]` with `ghcr.io/appthrust/tracker@sha256:<index-digest>`,
 stream `0.1`; later tags append at publication time. Do not add a version with
 an unbuilt or placeholder image digest. OpenAPI's `info.version` describes the
 API schema, not the app release. This repository has no hand-maintained changelog.
 
-After the release prerequisites are available, push the SemVer tag `v0.1.17`.
+After the release prerequisites are available, push the SemVer tag `v0.1.20`.
 The tag workflow:
 
 1. Performs one multi-platform build on `ubuntu-24.04` for Linux amd64 and arm64,
@@ -205,8 +210,8 @@ The tag workflow:
 Publication commands used by the workflow:
 
 ```sh
-bun hack/publish-entry.ts submit --version 0.1.17 --digest sha256:<image-index-digest>
-bun hack/publish-entry.ts await --version 0.1.17 --digest sha256:<image-index-digest>
+bun hack/publish-entry.ts submit --version 0.1.20 --digest sha256:<image-index-digest>
+bun hack/publish-entry.ts await --version 0.1.20 --digest sha256:<image-index-digest>
 ```
 
 Writers are serialized by `tracker-catalog-publish`; the workflow is guarded to
@@ -227,7 +232,7 @@ After publication, each estate's `AppCatalogSource` syncs the signed catalog.
 Install Issues from the Project Marketplace (Directory is an automatic
 dependency). Existing `follow` installations on stream `0.1` roll to the new
 version; `pinned` installations show `UpdateAvailable` and require an explicit
-version update. Confirm the installation is Ready, `/releasez` reports `0.1.17`,
+version update. Confirm the installation is Ready, `/releasez` reports `0.1.20`,
 the Project lists the `tracker` Access Key space as Ready, and an exchanged key reads `/api/tracker/v1/me`. These are release steps,
 not actions performed by a source-only version bump.
 

@@ -2012,7 +2012,7 @@
       "patch": {
         "operationId": "patchIssue",
         "summary": "patchIssue",
-        "description": "Authorization: any authenticated user. Every changed field emits one Activity. Changing to bug requires a report; changing away clears it. Parent cycles are invalid. Moving into completed/canceled sets completedAt; leaving clears it. Agents may edit any issue and move it among open statuses; changing the assignee, or moving into or out of completed/canceled, requires the agent to be assignee or reporter (403 forbidden). expectedUpdatedAt mismatch returns 409 conflict. Under review an agent cannot set a completed status.",
+        "description": "Authorization: any authenticated user. Every changed field emits one Activity. Changing to bug requires a report; changing away clears it. Parent cycles are invalid. Moving into completed/canceled sets completedAt; leaving clears it. Agents may edit any issue and move it among open statuses. Changing the assignee or moving into or out of completed/canceled requires being assignee or reporter; completion also requires direct policy (403 forbidden). Exception: tracker:write plus tracker:complete allows an agent to move any open issue to completed even under review, without answering a review or changing assignment rights. expectedUpdatedAt mismatch returns 409 conflict.",
         "responses": {
           "200": {
             "description": "Success",
