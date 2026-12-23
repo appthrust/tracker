@@ -128,12 +128,12 @@ func (t *Tx) AnswerRequest(id string, input RequestAnswer, actor domain.Actor) (
 	if len(request.Options) == 0 && input.Option != nil {
 		return request, invalid("This request has no answer options")
 	}
+	completed := ""
 	if request.Kind == "review" && input.Option != nil && *input.Option == "approve" {
 		statuses, err := t.Statuses()
 		if err != nil {
 			return request, err
 		}
-		completed := ""
 		for _, status := range statuses {
 			if status.Category == "completed" {
 				completed = status.ID
@@ -143,12 +143,16 @@ func (t *Tx) AnswerRequest(id string, input RequestAnswer, actor domain.Actor) (
 		if completed == "" {
 			return request, httpx.Conflict("The workspace has no completed status")
 		}
+	}
+	// Record the human decision first: closing the issue invalidates any
+	// *other* outstanding managed review in the same transaction.
+	if err := t.Exec(`UPDATE tracker_request SET state='answered',answer_option=$2,answer_body=$3,answered_by_sub=$4,answered_by_name=$5,answered_at=$6 WHERE id=$1`, id, input.Option, input.Body, actor.Sub, actor.Name, t.now()); err != nil {
+		return request, err
+	}
+	if completed != "" {
 		if _, err := t.PatchIssue(request.Issue.ID, IssuePatch{StatusID: Field[string]{Present: true, Value: &completed}}, actor, nil); err != nil {
 			return request, err
 		}
-	}
-	if err := t.Exec(`UPDATE tracker_request SET state='answered',answer_option=$2,answer_body=$3,answered_by_sub=$4,answered_by_name=$5,answered_at=$6 WHERE id=$1`, id, input.Option, input.Body, actor.Sub, actor.Name, t.now()); err != nil {
-		return request, err
 	}
 	if request.RunID != nil {
 		if err := t.Exec(`UPDATE tracker_run SET state='running' WHERE id=$1 AND state='waiting' AND NOT EXISTS(SELECT 1 FROM tracker_request WHERE run_id=$1 AND state='open')`, *request.RunID); err != nil {
@@ -311,6 +315,11 @@ func (t *Tx) WithdrawRequest(id string, actor domain.Actor) (domain.Request, err
 	}
 	if item.State != "open" {
 		return item, httpx.Conflict("The request is not open")
+	}
+	if item.RunID != nil {
+		if err := t.authorizeRunWriter(*item.RunID); err != nil {
+			return item, err
+		}
 	}
 	if err := t.withdrawRequests(`q.id=$2`, id, actor.Person); err != nil {
 		return item, err

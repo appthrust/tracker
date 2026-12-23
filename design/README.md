@@ -48,7 +48,7 @@ custom fields.
 | Template repository layout: `cmd/server`, `web/`, `catalog/entry.yaml`, `Dockerfile`, `.github/workflows/{ci,publish}.yml`, SDK `github.com/appthrust/appserver-go v0.2.0`. | `appthrust/memo` (README "Source and layout") |
 | Entry schema: `components[web-service, postgresql]`, `connections`, `dependencies[]`, `access`, `publish.hostnameLabel`, `releaseIdentityEnvPrefix`, `updatePolicy`, `versions[]`. | `appthrust/peerbonus/catalog/entry.yaml` |
 | Runtime env and HTTP contract: `PLATFORM_API_URL`, `PLATFORM_PROJECT_ID`, `PLATFORM_OIDC_ISSUER(_CA_PEM)`, `PLATFORM_ACCESS_ISSUER`, `DATABASE_URL`, `<PREFIX>_PUBLIC_URL`, dependency env, `<PREFIX>_RELEASE_VERSION/_ARTIFACT_DIGEST`; routes `/readyz /healthz /config /releasez /.well-known/appthrust/health`. | `design/platform/marketplace-apps/README.md` §App developer contract |
-| Authority is the caller's Team role (`platformclient.Access`) or an Access Key; apps hold no service credential. | same §App developer contract |
+| Public API authority is the caller's role (`platformclient.Access`) or Access Key. The optional Sandbox dispatcher uses a separate, rotating machine identity; neither users nor agents receive it. | same §App developer contract; [managed runs](API.md#managed-sandbox-runs) |
 | Localized listing / screenshots in the catalog are **not shipped yet**; `display.title/description` is a single English string. | `design/platform/marketplace-apps/catalog-listing.md` (Status: design) |
 
 ## Domain model

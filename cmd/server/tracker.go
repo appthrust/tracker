@@ -60,6 +60,10 @@ func trackerHandler(upstreamURL, projectID string) (*pending.Handler, func(), er
 		tracker.Swap(api.Unavailable())
 		return tracker, func() {}, nil
 	}
+	sandbox, err := sandboxFromEnv(upstreamURL, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
 	seed := os.Getenv("TRACKER_DEV_SEED") == "1"
 	directoryPublicURL := os.Getenv("TRACKER_DIRECTORY_PUBLIC_URL")
 	stop := pending.Connect("tracker database", storeRetryInitial, func(ctx context.Context) (io.Closer, error) {
@@ -76,8 +80,17 @@ func trackerHandler(upstreamURL, projectID string) (*pending.Handler, func(), er
 			}
 		}
 		database.RunLease = runLease
+		var closer io.Closer = database
+		if sandbox != nil {
+			runtime, err := sandbox.start(database)
+			if err != nil {
+				_ = database.Close()
+				return nil, err
+			}
+			closer = runtime
+		}
 		tracker.Swap(api.New(database, auth, platform, directory.New(links, directoryPublicURL), projectID))
-		return database, nil
+		return closer, nil
 	})
 	return tracker, stop, nil
 }

@@ -98,6 +98,32 @@ keys act as their user with the Viewer role. External-subject keys act as an
 active registered agent whose immutable handle equals the subject.
 The rules are in [`design/API.md`](design/API.md#access-keys-v0111).
 
+### Assign an issue to a Sandbox agent
+
+With [managed runs](design/API.md#managed-sandbox-runs) enabled, assign an
+open issue to the configured agent. The agent posts its analysis as a comment
+and requests review in the delegator's Inbox. Approving completes the issue;
+reassigning it revokes the Run. No user API keys are needed.
+
+This is opt-in, not enabled by the ordinary Marketplace listing. Installers:
+
+1. Build `docker build -f cmd/tracker-agent/Dockerfile .` and use the published
+   digest in a Platform gVisor template with `runtimeServices` entries
+   `ai-gateway` and `tracker`. Set `TRACKER_AGENT_MODEL` to an allowed model
+   on that template. Follow Platform `design/platform/runtime-service-attachment.md`
+   under “Tracker assignment” for member placement, trust and approval.
+2. On Tracker set `TRACKER_SANDBOX_AGENT` to the registered handle (no `@`),
+   `TRACKER_SANDBOX_TEMPLATE` to that template and `TRACKER_SANDBOX_TOKEN_FILE`
+   to a renewable machine bearer file for the Project's HTTPS Platform API.
+   The dispatcher needs Project read and compute write, including Sandbox
+   console access. Isolate this identity and mount it only on the server.
+3. Expose `TRACKER_SANDBOX_LISTEN` (default `:9443`) **privately** to the
+   gateway. Set `TRACKER_SANDBOX_TLS_CERT`, `TRACKER_SANDBOX_TLS_KEY` and
+   `TRACKER_SANDBOX_CLIENT_CA` to mounted files. Use a dedicated client CA
+   and exactly one DNS SAN `tracker-gateway.<project>.internal` on the client.
+   Restart after certificate rotation. Configure all replicas identically.
+   Drain active runs and confirm deletion before disabling the dispatcher.
+
 ### Agent protocol (0.1.14)
 
 An agent registers itself: the first call of a new external-subject key is

@@ -13,6 +13,8 @@ import (
 // issues. It never repopulates an installation an administrator has emptied.
 func (s *Store) SeedDev(ctx context.Context, workspace string) error {
 	return s.InWorkspace(ctx, workspace, true, func(tx *Tx) error {
+		// Fixture assignments and Runs are historical, never dispatches.
+		tx.sandboxAgent = ""
 		if err := tx.EnsureWorkspace(); err != nil {
 			return err
 		}

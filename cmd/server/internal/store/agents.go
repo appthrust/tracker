@@ -174,24 +174,39 @@ func (t *Tx) completionAllowed(person domain.Person, category string) error {
 	return nil
 }
 
-func (t *Tx) delegation(person domain.Person, assignee *domain.Person, reporter string) (*domain.Person, error) {
+// Only a person delegating to the configured, active agent can dispatch work.
+// Resolve the handle from this workspace, never from the supplied snapshot.
+func (t *Tx) delegation(person domain.Person, assignee *domain.Person, previous *domain.Issue) (delegator *domain.Person, sandbox *domain.Actor, err error) {
 	if assignee == nil || domain.ActorKind(assignee.Sub) != "agent" {
-		return nil, nil
+		return nil, nil, nil
 	}
-	if _, err := t.AgentAssignee(assignee.Sub); err != nil {
-		return nil, err
+	target, err := t.AgentAssignee(assignee.Sub)
+	if err != nil {
+		return nil, nil, err
 	}
 	actor, err := t.issueActor(person)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	reporter := person.Sub
+	if previous != nil {
+		reporter = previous.Reporter.Sub
 	}
 	if !domain.Can(actor, domain.AssignAgent, domain.Target{OwnerSub: assignee.Sub, ReporterSub: reporter}) {
-		return nil, httpx.Forbidden()
+		return nil, nil, httpx.Forbidden()
+	}
+	// Repeating the assignee, even as the agent that reported the issue,
+	// cannot transfer the original person's review to another delegator.
+	if target.Agent.Handle == t.sandboxAgent && previous != nil && previous.Assignee != nil && previous.Assignee.Sub == assignee.Sub {
+		return previous.Delegator, nil, nil
 	}
 	if actor.Kind == "agent" {
-		return &actor.Agent.Owner, nil
+		return &actor.Agent.Owner, nil, nil
 	}
-	return &person, nil
+	if target.Agent.Handle == t.sandboxAgent {
+		sandbox = &domain.Actor{Person: *target, Kind: "agent", AgentID: target.Agent.ID}
+	}
+	return &person, sandbox, nil
 }
 
 func (t *Tx) saveDelegator(id string, person *domain.Person) error {

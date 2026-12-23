@@ -213,7 +213,8 @@ func (t *Tx) CreateIssue(input IssueCreate, actor domain.Person, assignee *domai
 	if err := t.completionAllowed(actor, status.Category); err != nil {
 		return item, err
 	}
-	item.Delegator, err = t.delegation(actor, assignee, actor.Sub)
+	var sandbox *domain.Actor
+	item.Delegator, sandbox, err = t.delegation(actor, assignee, nil)
 	if err != nil {
 		return item, err
 	}
@@ -267,6 +268,11 @@ func (t *Tx) CreateIssue(input IssueCreate, actor domain.Person, assignee *domai
 	if err := t.event(item.ID, actor, "issue.created", item.ID); err != nil {
 		return item, err
 	}
+	if sandbox != nil && !closed(status.Category) {
+		if err := t.startSandbox(item.ID, *sandbox); err != nil {
+			return item, err
+		}
+	}
 	return t.Issue(item.ID)
 }
 func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee *domain.Person) (domain.Issue, error) {
@@ -283,12 +289,17 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 		return old, httpx.Forbidden()
 	}
 	control := domain.Can(who, domain.ControlIssue, domain.Target{OwnerSub: owner, ReporterSub: old.Reporter.Sub})
-	if next := ""; input.AssigneeSub.Present && !control {
-		if assignee != nil {
-			next = assignee.Sub
-		}
-		if next != owner {
-			return old, httpx.Forbidden()
+	next := ""
+	if assignee != nil {
+		next = assignee.Sub
+	}
+	reassigned := input.AssigneeSub.Present && next != owner
+	if reassigned && !control {
+		return old, httpx.Forbidden()
+	}
+	if who.Kind == "agent" && (reassigned || input.StatusID.Present) {
+		if err := t.guardManagedIssue(old, reassigned, input.StatusID); err != nil {
+			return old, err
 		}
 	}
 	if input.ExpectedUpdatedAt != nil && !input.ExpectedUpdatedAt.Equal(old.UpdatedAt) {
@@ -307,12 +318,13 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 		}
 	}
 	item.Title = strings.TrimSpace(item.Title)
+	var sandbox *domain.Actor
 	if input.AssigneeSub.Present {
 		item.Assignee = nil
 		if assignee != nil {
 			item.Assignee = &domain.Person{Sub: assignee.Sub, Name: assignee.Name}
 		}
-		item.Delegator, err = t.delegation(actor, assignee, item.Reporter.Sub)
+		item.Delegator, sandbox, err = t.delegation(actor, assignee, &old)
 		if err != nil {
 			return item, err
 		}
@@ -382,11 +394,13 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 			return item, err
 		}
 	}
-	if input.StatusID.Present {
+	isClosed := false
+	if input.StatusID.Present || sandbox != nil {
 		after, err := t.Status(item.StatusID)
 		if err != nil {
 			return item, invalid("Status must belong to this workspace")
 		}
+		isClosed = closed(after.Category)
 		delegated := item.StatusID != old.StatusID && after.Category == "completed" && domain.Can(who, domain.CompleteAny, domain.Target{})
 		if item.StatusID != old.StatusID && (!control || delegated) {
 			before, err := t.Status(old.StatusID)
@@ -463,11 +477,26 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 	if err := t.saveDelegator(item.ID, item.Delegator); err != nil {
 		return item, err
 	}
-	if input.AssigneeSub.Present && old.Assignee != nil && domain.ActorKind(old.Assignee.Sub) == "agent" &&
-		(item.Assignee == nil || item.Assignee.Sub != old.Assignee.Sub) &&
-		old.ActiveRun != nil && old.ActiveRun.Agent.Sub == old.Assignee.Sub {
-		if err := t.closeRun(old.ActiveRun.ID, "canceled", "reassigned", actor); err != nil {
-			return item, err
+	if reassigned || (isClosed && old.StatusID != item.StatusID) {
+		if old.ActiveRun != nil && old.ActiveRun.Agent.Sub == owner {
+			if reassigned {
+				if err := t.closeRun(old.ActiveRun.ID, "canceled", "reassigned", actor); err != nil {
+					return item, err
+				}
+			} else if managed, err := t.managedRun(old.ActiveRun.ID); err != nil {
+				return item, err
+			} else if managed {
+				if err := t.closeRun(old.ActiveRun.ID, "canceled", "issue_closed", actor); err != nil {
+					return item, err
+				}
+			}
+		}
+		// A succeeded Run is no longer ActiveRun. Revoke its outstanding
+		// review even if the same agent is later assigned again.
+		if old.OpenRequestCount > 0 {
+			if err := t.withdrawRequests(`q.issue_id=$2 AND q.kind='review' AND EXISTS (SELECT 1 FROM tracker_sandbox_run m WHERE m.run_id=q.run_id)`, item.ID, actor); err != nil {
+				return item, err
+			}
 		}
 	}
 	before, err := t.standing(old)
@@ -483,6 +512,11 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 	}
 	if err := t.event(item.ID, actor, "issue.updated", map[string]any{"fields": fields}); err != nil {
 		return item, err
+	}
+	if sandbox != nil && !isClosed {
+		if err := t.startSandbox(item.ID, *sandbox); err != nil {
+			return item, err
+		}
 	}
 	return t.Issue(item.ID)
 }

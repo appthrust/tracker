@@ -83,6 +83,15 @@ func (t *Tx) StartRun(issueID string, input RunStart, actor domain.Actor) (domai
 	if !domain.Text(input.Session, 0, 200) || !domain.Text(input.Note, 0, 200) {
 		return domain.Run{}, invalid("Session and note must be at most 200 characters")
 	}
+	if issue.OpenRequestCount > 0 {
+		var pending bool
+		if err := t.SQL.QueryRowContext(t.Context, `SELECT EXISTS(SELECT 1 FROM tracker_request q JOIN tracker_sandbox_run m ON m.run_id=q.run_id WHERE q.issue_id=$1 AND q.kind='review' AND q.state='open')`, issue.ID).Scan(&pending); err != nil {
+			return domain.Run{}, err
+		}
+		if pending {
+			return domain.Run{}, httpx.Conflict("A managed run is awaiting human review")
+		}
+	}
 	if issue.ActiveRun != nil {
 		if issue.ActiveRun.State != "stalled" {
 			return domain.Run{}, httpx.Conflict("An active run already holds this issue")
@@ -112,7 +121,7 @@ func (t *Tx) ownedRun(id string, actor domain.Actor, action domain.Action) (doma
 	if !domain.LiveRun(run.State) {
 		return run, httpx.Conflict("The run is terminal or its lease has expired")
 	}
-	return run, nil
+	return run, t.authorizeRunWriter(id)
 }
 
 func (t *Tx) HeartbeatRun(id string, note *string, actor domain.Actor) (domain.Run, error) {
@@ -182,7 +191,7 @@ func (t *Tx) FinishRun(id string, input RunFinish, actor domain.Actor) (domain.R
 	if err := t.SQL.QueryRowContext(t.Context, `SELECT agent_completion FROM tracker_workspace WHERE id=$1`, t.WorkspaceID).Scan(&policy); err != nil {
 		return run, err
 	}
-	if input.Outcome == "succeeded" && policy == "review" {
+	if input.Outcome == "succeeded" && (policy == "review" || t.sandboxRun == id) {
 		issue, err := t.Issue(run.Issue.ID)
 		if err != nil {
 			return run, err
@@ -234,6 +243,11 @@ func (t *Tx) CancelRun(id string, actor domain.Actor) (domain.Run, error) {
 	}
 	if !domain.LiveRun(run.State) && run.State != "stalled" {
 		return run, httpx.Conflict("The run is terminal")
+	}
+	if actor.Kind == "agent" {
+		if err := t.authorizeRunWriter(id); err != nil {
+			return run, err
+		}
 	}
 	if err := t.closeRun(id, "canceled", "canceled_by:"+actor.Sub, actor.Person); err != nil {
 		return run, err

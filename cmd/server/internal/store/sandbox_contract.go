@@ -6,7 +6,9 @@ import "time"
 // workers; no credential or issue content belongs in this record.
 type SandboxJob struct {
 	RunID, Claim, Action string
-	Sandbox             SandboxInstance
+	// RecoverOnly never authorizes creating an instance after revocation.
+	RecoverOnly bool
+	Sandbox     SandboxInstance
 }
 
 const (

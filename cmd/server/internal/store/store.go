@@ -20,12 +20,17 @@ type Store struct {
 	// Now may be injected before serving requests for deterministic sprint clocks.
 	Now      func() time.Time
 	RunLease time.Duration
+	// SandboxAgent opts new human assignments to this handle into managed Runs.
+	SandboxAgent string
 }
 type Tx struct {
 	*pgstore.Tx
-	WorkspaceID string
-	clock       func() time.Time
-	runLease    time.Duration
+	WorkspaceID     string
+	clock           func() time.Time
+	runLease        time.Duration
+	sandboxAgent    string
+	sandboxRun      string
+	workspaceLocked bool
 }
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
@@ -37,7 +42,9 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 }
 
 func (s *Store) Do(ctx context.Context, write bool, fn func(*Tx) error) error {
-	return translate(s.Store.Do(ctx, write, func(tx *pgstore.Tx) error { return fn(&Tx{Tx: tx, clock: s.Now, runLease: s.RunLease}) }))
+	return translate(s.Store.Do(ctx, write, func(tx *pgstore.Tx) error {
+		return fn(&Tx{Tx: tx, clock: s.Now, runLease: s.RunLease, sandboxAgent: s.SandboxAgent})
+	}))
 }
 
 func (s *Store) InWorkspace(ctx context.Context, workspace string, write bool, fn func(*Tx) error) error {
@@ -47,6 +54,7 @@ func (s *Store) InWorkspace(ctx context.Context, workspace string, write bool, f
 			if err := tx.Exec(`SELECT id FROM tracker_workspace WHERE id=$1 FOR UPDATE`, workspace); err != nil {
 				return err
 			}
+			tx.workspaceLocked = true
 		}
 		return fn(tx)
 	})

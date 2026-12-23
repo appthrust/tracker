@@ -472,6 +472,45 @@ Each mutation request made with a key writes one `tracker access key mutation:`
 log line (method, path, key name, subject, edge `X-Request-Id`) before
 authorization. The timeline does not distinguish key writes from the user's own.
 
+## Managed Sandbox Runs
+
+A human assignment to the configured active agent on an open issue creates a
+Run and a dispatch record in the assignment transaction. Repeating the same
+assignee does not dispatch again. The dispatcher creates one Sandbox with a
+Run-specific idempotency key, checks ownership, incarnation, template,
+readiness and expiry, then submits `/tracker-agent` once. An ambiguous exec
+is never replayed. A lost create can be recovered within the idempotency
+window. Cancellation, failure and expiry lead to cleanup. A successful Run
+immediately loses access, always opens a human review (including in a
+`direct` workspace), and keeps the Sandbox only until review resolution or
+expiry. Human reassignment withdraws stale managed reviews. While managed
+work or review is outstanding, other agent keys cannot cancel, reassign or
+complete that issue, even with `tracker:complete`. After cancellation a
+lost create is recovered with `X-Sandbox-Replay-Only: true` for cleanup;
+a known admission rejection or an unsent request needs no recovery.
+
+The private listener is not mounted under `/api/tracker/`. It requires TLS
+1.3, a verified gateway certificate for the Project and an exact assignment.
+The gateway verifies a dedicated DPoP proof, then supplies Project, assignment,
+Pod and request identities. Issuance (`POST /v1/authorize`, gateway only)
+and each resource request require a live Platform read followed by a locked
+check of the current agent, issue, Run, lease, exec claim and Sandbox. The
+first accepted Pod is pinned. Successful operations and their correlation
+IDs commit together. The gateway logs refusals without credentials.
+
+| Agent operation relative to `APPTHRUST_TRACKER_URL` | Allowed data |
+|---|---|
+| `GET /v1/assignment` | Assigned issue, bounded discussion, this Run's answers and Run ID |
+| `POST /v1/comments` | `body` |
+| `POST /v1/heartbeat` | Optional `note` |
+| `POST /v1/requests` | `kind` (`question` or `approval`), `title`, optional `body` and `options`; addressed to the delegator |
+| `POST /v1/finish` | `outcome` (`succeeded` or `failed`), optional `summary` |
+
+No target IDs, approval answers, access-key scopes or issue edits are
+accepted. The agent never receives a Tracker API key, a Platform credential
+or the gateway's signing key. The ordinary Access Key rules below do not
+describe this private API.
+
 ## Agents: people and AI agents on the same board
 
 An Access Key whose subject is `external` is a registered agent, not a person.
