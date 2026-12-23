@@ -89,8 +89,13 @@ func run(ctx context.Context, transport http.RoundTripper, model string) error {
 		Status string
 		Output []struct{ Content []struct{ Type, Text string } }
 	}
+	limit := 512
+	// Bedrock's Ergo profiles reject smaller limits before inference.
+	if model == "global.amazon.ergo-1.0" || model == "us.amazon.ergo-1.0" {
+		limit = 8192
+	}
 	if err := call(ctx, transport, gateway+"/responses", map[string]any{
-		"model": model, "input": prompt, "stream": false, "max_output_tokens": 512,
+		"model": model, "input": prompt, "stream": false, "store": false, "max_output_tokens": limit,
 	}, &response); err != nil {
 		return err
 	}
