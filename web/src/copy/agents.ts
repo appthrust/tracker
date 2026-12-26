@@ -22,6 +22,29 @@ export const agentMessages = defineDashboardMessages({
   'tracker.activity.delegator': { defaultMessage: '{actor} made {to} the delegator', translations: { ja: '{actor} が任せた人を {to} に変更' } },
   'tracker.activity.delegatorCleared': { defaultMessage: '{actor} cleared the delegator', translations: { ja: '{actor} が任せた人を外した' } },
 
+  // Confirmation before an issue's text goes to Bedrock Ergo
+  'tracker.disclosure.title': { defaultMessage: 'Delegate {identifier} to {agent}?', translations: { ja: '{identifier} を {agent} に任せますか？' } },
+  'tracker.disclosure.lead': {
+    defaultMessage: 'The title and description below are sent to an external AI model exactly as shown, with a fixed instruction to analyze them.',
+    translations: { ja: '下のタイトルと説明を、分析を頼む固定の指示文とともに、このまま外部の AI モデルに送ります。' },
+  },
+  'tracker.disclosure.destination': { defaultMessage: 'Sent to', translations: { ja: '送信先' } },
+  'tracker.disclosure.destinationValue': { defaultMessage: 'Bedrock Ergo Global, through AI Gateway', translations: { ja: 'Bedrock Ergo Global（AI Gateway 経由）' } },
+  'tracker.disclosure.region': { defaultMessage: 'Processed in', translations: { ja: '処理する場所' } },
+  'tracker.disclosure.regionValue': { defaultMessage: 'It may be processed outside Japan.', translations: { ja: '日本国外で処理されることがあります。' } },
+  'tracker.disclosure.excluded': { defaultMessage: 'Not sent', translations: { ja: '送らないもの' } },
+  'tracker.disclosure.excludedValue': { defaultMessage: 'Attachments and comments.', translations: { ja: '添付ファイルとコメント' } },
+  'tracker.disclosure.review': { defaultMessage: 'Human review', translations: { ja: '結果の確認' } },
+  'tracker.disclosure.reviewValue': { defaultMessage: 'A person must review the result. The issue is not done until they approve it.', translations: { ja: '必ず人が確認します。承認するまで課題は完了になりません。' } },
+  'tracker.disclosure.confirm': { defaultMessage: 'Send and delegate', translations: { ja: '送信して任せる' } },
+  'tracker.disclosure.changedTitle': { defaultMessage: 'This issue changed while you were checking it', translations: { ja: '確認中にこの課題が更新されました' } },
+  'tracker.disclosure.changedBody': { defaultMessage: 'The text shown here is out of date. Load the latest version and check it before delegating.', translations: { ja: '表示中の内容は最新ではありません。最新の内容を読み込み、確認してから任せてください。' } },
+  'tracker.disclosure.unverifiableTitle': { defaultMessage: "Can't verify what would be sent", translations: { ja: '送る内容を照合できません' } },
+  'tracker.disclosure.unverifiableBody': { defaultMessage: 'Open this page over a secure connection (HTTPS) and try again.', translations: { ja: '安全な接続（HTTPS）でこの画面を開き、もう一度お試しください。' } },
+  'tracker.disclosure.openIssue': { defaultMessage: 'Assign from the issue', translations: { ja: '課題の画面で指定' } },
+  'tracker.disclosure.oneByOneTitle': { defaultMessage: 'Open the issue to delegate it to {agent}', translations: { ja: '{agent} に任せるには課題を開いてください' } },
+  'tracker.disclosure.oneByOneBody': { defaultMessage: 'You need to check what is sent, one issue at a time.', translations: { ja: '送る内容を 1 件ずつ確認する必要があります。' } },
+
   // Work in progress (runs)
   'tracker.run.state.running': { defaultMessage: 'Working', translations: { ja: '作業中' } },
   'tracker.run.state.waiting': { defaultMessage: 'Waiting for a person', translations: { ja: '確認待ち' } },

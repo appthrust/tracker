@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import type { Agent, Attachment, Burndown, InboxItem, Issue, IssuePage, IssueSummary, Label, Project, Run, Sprint, Status, TimelineItem, TrackerEvent, TrackerRequest, Velocity, View } from '../api/tracker'
+import { ergoInputSHA256 } from '../model/ergo'
 import { addDays, dayInZone } from '../model/sprints'
 import { MOCK_PEOPLE, trackerRoutes } from './mock-tracker'
 
@@ -981,6 +982,22 @@ describe('tracker mock: agent keys', () => {
 })
 
 describe('tracker mock: delegation, runs and requests', () => {
+  test('an agent with a disclosure is assigned only by a PATCH that carries the digest of the stored text', async () => {
+    await call('POST', '/__mock/reset', { ergo: 'claude' })
+    const agents = await agentsByHandle()
+    expect([...agents.values()].filter((agent) => agent.ergoDisclosure).map((agent) => agent.handle)).toEqual(['claude'])
+    const assigneeSub = `agent:${agents.get('claude')!.id}`
+    const issue = await issueNamed('APT-2')
+    const patch = (input: object) => call('PATCH', `/issues/${issue.id}`, input)
+    const digest = await ergoInputSHA256(issue.title, issue.description)
+    expect((await call('POST', '/issues', { title: 'New', type: 'task', assigneeSub })).body.issues[0].path).toBe('ergoInputSHA256')
+    expect((await patch({ assigneeSub })).body.issues[0].path).toBe('ergoInputSHA256')
+    expect((await patch({ assigneeSub, ergoInputSHA256: digest })).status).toBe(400)
+    expect((await patch({ assigneeSub, expectedUpdatedAt: issue.updatedAt, ergoInputSHA256: await ergoInputSHA256(issue.title, 'other') })).status).toBe(409)
+    expect((await issueNamed('APT-2')).assignee).toEqual(issue.assignee)
+    expect((await patch({ assigneeSub, expectedUpdatedAt: issue.updatedAt, ergoInputSHA256: digest })).body.assignee.sub).toBe(assigneeSub)
+  })
+
   test('assign → run → question → answer → finish → review → approve completes the issue as the person', async () => {
     const agents = await agentsByHandle()
     const astraSub = `agent:${agents.get('astra')!.id}`

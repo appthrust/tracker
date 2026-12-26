@@ -73,6 +73,17 @@ func trackerHandler(upstreamURL, projectID string) (*pending.Handler, func(), er
 		if err != nil {
 			return nil, err
 		}
+		if sandbox != nil {
+			database.SandboxAgent = sandbox.handle
+			if sandbox.gate != nil {
+				database.Ergo = sandbox.gate.policy
+				database.ErgoDraining = sandbox.gate.draining
+			}
+		}
+		if err := database.ReconcileSandboxPolicy(ctx, projectID); err != nil {
+			_ = database.Close()
+			return nil, err
+		}
 		if seed {
 			if err := database.SeedDev(ctx, projectID); err != nil {
 				_ = database.Close()

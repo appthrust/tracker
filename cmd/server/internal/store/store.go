@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"embed"
 	"errors"
+	"time"
+
 	"github.com/appthrust/appserver-go/appserver/httpx"
 	"github.com/appthrust/appserver-go/appserver/pgstore"
+	"github.com/appthrust/tracker/cmd/internal/ergorun"
 	"github.com/lib/pq"
-	"time"
 )
 
 //go:embed migrations/*.sql
@@ -22,6 +24,9 @@ type Store struct {
 	RunLease time.Duration
 	// SandboxAgent opts new human assignments to this handle into managed Runs.
 	SandboxAgent string
+	Ergo         *ergorun.Policy
+	// ErgoDraining checks the projected grant again under the workspace lock.
+	ErgoDraining func() bool
 }
 type Tx struct {
 	*pgstore.Tx
@@ -29,6 +34,8 @@ type Tx struct {
 	clock           func() time.Time
 	runLease        time.Duration
 	sandboxAgent    string
+	Ergo            *ergorun.Policy
+	ergoDraining    func() bool
 	sandboxRun      string
 	workspaceLocked bool
 }
@@ -43,7 +50,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 
 func (s *Store) Do(ctx context.Context, write bool, fn func(*Tx) error) error {
 	return translate(s.Store.Do(ctx, write, func(tx *pgstore.Tx) error {
-		return fn(&Tx{Tx: tx, clock: s.Now, runLease: s.RunLease, sandboxAgent: s.SandboxAgent})
+		return fn(&Tx{Tx: tx, clock: s.Now, runLease: s.RunLease, sandboxAgent: s.SandboxAgent, Ergo: s.Ergo, ergoDraining: s.ErgoDraining})
 	}))
 }
 

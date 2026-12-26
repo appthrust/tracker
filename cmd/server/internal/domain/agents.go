@@ -37,6 +37,7 @@ type Agent struct {
 	Owner           Person     `json:"owner"`
 	Disabled        bool       `json:"disabled"`
 	RegisteredByKey *string    `json:"registeredByKey"`
+	ErgoDisclosure  bool       `json:"ergoDisclosure,omitempty"`
 	ActiveRuns      int        `json:"activeRuns"`
 	OpenRequests    int        `json:"openRequests"`
 	LastSeenAt      *time.Time `json:"lastSeenAt"`

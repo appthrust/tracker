@@ -13,9 +13,23 @@ import (
 
 	"github.com/appthrust/appserver-go/appserver/platformenv"
 	"github.com/appthrust/appserver-go/appserver/requestlog"
+	"github.com/appthrust/tracker/cmd/server/internal/sandboxdispatch"
 )
 
 func main() {
+	// The execution Project never initializes the Tracker server, identity
+	// clients, or database. Do not allow server flags in this mode.
+	if len(os.Args) == 2 && os.Args[1] == "--sandbox-dispatch" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := sandboxdispatch.RunWorker(ctx); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if os.Getenv("TRACKER_DISPATCH_PROJECT") != "" {
+		log.Fatal("Tracker dispatcher requires --sandbox-dispatch only")
+	}
 	listen := flag.String("listen", ":8080", "HTTP listen address")
 	defaultStaticDir := os.Getenv("TRACKER_STATIC_DIR")
 	if defaultStaticDir == "" {

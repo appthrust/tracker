@@ -105,7 +105,45 @@ open issue to the configured agent. The agent posts its analysis as a comment
 and requests review in the delegator's Inbox. Approving completes the issue;
 reassigning it revokes the Run. No user API keys are needed.
 
-This is opt-in, not enabled by the ordinary Marketplace listing. Installers:
+This is opt-in, not enabled by the ordinary Marketplace listing. The two
+installation modes are mutually exclusive.
+
+#### Delegated text analysis (two Projects)
+
+In the issue detail, select the configured agent, check the title and raw
+description, and confirm the disclosure to Bedrock Ergo Global. The request
+can be processed outside Japan. Cancel to leave the assignment unchanged.
+Only existing, individually preapproved synthetic issues are eligible. Other
+people, bulk assignment and access keys cannot confirm for the delegator.
+If the text changes, review it again. Changing the assignee stops further
+inference admissions and writes, not a call that has already been admitted.
+No image, discussion or attachment is fetched for this analysis.
+
+The dedicated source Project runs this server with its existing database.
+The execution Project uses the same digest with `--sandbox-dispatch`, without
+database access. It pulls work and answers short-lived live-check challenges
+over the private listener. See Platform `design/platform/runtime-service-attachment.md`
+for the signed installation, private routing, identities and withdrawal order.
+Never put the execution API token on the source server in this mode.
+
+The custodian supplies `policy.json` (schema in `cmd/internal/ergorun/policy.go`)
+with a new approval ID, source, execution, installation, binding, member and
+template pins, exact agent ID and handle, owner and delegator subjects,
+`model: global.amazon.ergo-1.0`, `syntheticDataOnly: true`, `allowGlobal: true`,
+an RFC 3339 expiry and `approvedInputs` mapping issue IDs to lowercase SHA-256
+of the exact UTF-8 prompt (`ergorun.Prompt`). Do not put issue text in the file.
+Set `maxInputBytes`, `maxRuns`, `budgetUSDMicros` and `maxCallUSDMicros` explicitly.
+The last value is the custodian's conservative cost estimate for the largest
+permitted input and 8192 output tokens. The full allocation must fit the
+budget; cancellation and uncertain responses do not refund it. This is an
+admission limit, not a measurement or guarantee of an AWS bill.
+
+Set `drain: true` in the projected policy before retirement. Do not change
+the approval's pins, restore a retired approval, or start a second private
+backend during a rollout. Wait for exact Sandbox removal before taking away
+the dispatcher. The existing Tracker URL and data remain in place.
+
+#### Same-Project installation
 
 1. Build `docker build -f cmd/tracker-agent/Dockerfile .` and use the published
    digest in a Platform gVisor template with `runtimeServices` entries

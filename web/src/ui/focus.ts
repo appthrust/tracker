@@ -9,9 +9,9 @@ export function useReturnFocus(open: boolean) {
     if (open) {
       const active = document.activeElement
       if (active instanceof HTMLElement) {
-        // A menu item disappears when it opens a dialog. Return to its trigger instead.
-        const menu = active.closest('[role="menu"]')
-        setOpener(menu?.id ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) ?? active : active)
+        // A menu item or a picker's search box disappears when it opens a dialog. Return to its trigger instead.
+        const popup = active.closest('[role="menu"], [data-radix-popper-content-wrapper] [role="dialog"]')
+        setOpener(popup?.id ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(popup.id)}"]`) ?? active : active)
       }
     }
   }

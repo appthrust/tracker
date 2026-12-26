@@ -30,7 +30,10 @@
 // `POST /api/tracker/v1/__mock/clock {advanceMs}` moves the mock's clock
 // forward (leases expire without waiting).
 // `POST /api/tracker/v1/__mock/reset` reseeds all state (body
-// `{"projects":"none"}` reseeds without projects).
+// `{"projects":"none"}` reseeds without projects; `{"ergo":"claude"}` gives
+// that agent `ergoDisclosure`, as MOCK_ERGO=claude does from the start:
+// assigning it needs a PATCH with `expectedUpdatedAt` and the digest of the
+// stored title and description. The server also checks its approved inputs).
 // MOCK_PROJECTS=none starts with no projects (a workspace from before v0.2,
 // like the live install). MOCK_DIRECTORY=absent makes `GET /people` answer
 // `source: unavailable`. The issue cursor is base64url(offset), opaque to the SPA.
@@ -115,6 +118,7 @@ import {
   RUN_TEXT_MAX,
   type StoredRunState,
 } from '../model/agents'
+import { ergoInputSHA256 } from '../model/ergo'
 import {
   ATTACHMENT_MAX_BYTES,
   ATTACHMENT_TYPES,
@@ -254,7 +258,7 @@ type StoredIssue = {
   sprintId: string | null
 }
 type StoredComment = Omit<Comment, 'mentions'> & { deleted: boolean }
-type StoredAgent = { id: string; handle: string; name: string; description: string; owner: Person; disabled: boolean; registeredByKey: string | null; createdAt: string; updatedAt: string; lastSeenAt: string | null }
+type StoredAgent = { id: string; handle: string; name: string; description: string; owner: Person; disabled: boolean; registeredByKey: string | null; createdAt: string; updatedAt: string; lastSeenAt: string | null; ergoDisclosure?: true }
 /** `state` never holds `stalled`: it is derived from `leaseExpiresAt` on read, as on the server. */
 type StoredRun = Omit<Run, 'issue' | 'agent' | 'state'> & { issueId: string; agentId: string; state: StoredRunState }
 type StoredRequest = {
@@ -611,7 +615,7 @@ export const AGENT_FIXTURE = {
  * the seed: agents, delegations, APT-41/42 reported by agents, runs, requests,
  * a comment with a mention. `at(offset)` is relative to the seeding instant.
  */
-function seedAgents(seeded: MockState) {
+function seedAgents(seeded: MockState, ergoHandle: unknown = process.env.MOCK_ERGO) {
   const base = Math.max(Date.now(), seeded.clock)
   const at = (offset: number) => new Date(base + offset).toISOString()
   const id = (offset: number) => ulid(base + offset, seeded.seq++)
@@ -627,6 +631,7 @@ function seedAgents(seeded: MockState) {
     createdAt: at(fixture.created),
     updatedAt: at(fixture.updated),
     lastSeenAt: at(fixture.seen),
+    ...(fixture.handle === ergoHandle ? { ergoDisclosure: true as const } : {}),
   }))
   seeded.agents = agents
   const agent = (handle: string) => agents.find((candidate) => candidate.handle === handle)!
@@ -1263,9 +1268,10 @@ const personOf = ({ kind: _kind, agent: _agent, ...person }: Actor): Person => p
  * `assigneeSub` on an issue write: a person's subject, or `agent:<id>` of an
  * active agent (unknown or disabled → 400). An agent assigns only itself, on
  * issues it reported (403). Assigning an agent makes the delegator the person
- * who assigned, or the assigning agent's owner.
+ * who assigned, or the assigning agent's owner. An agent with
+ * `ergoDisclosure` needs `disclosed`: a person confirmed the stored text.
  */
-function resolveAssignee(sub: string, reporterSub: string): { assignee: Actor; delegator: Person | null } | Response {
+function resolveAssignee(sub: string, reporterSub: string, disclosed: boolean): { assignee: Actor; delegator: Person | null } | Response {
   const caller = who()
   const id = agentIdOf(sub)
   if (id === null) return { assignee: personActor(personFor(sub)), delegator: null }
@@ -1273,6 +1279,8 @@ function resolveAssignee(sub: string, reporterSub: string): { assignee: Actor; d
   if (!agent) return invalid('assigneeSub', 'unknown agent')
   if (agent.disabled) return invalid('assigneeSub', 'the agent is disabled')
   if (caller.agent && (caller.agent.id !== agent.id || reporterSub !== caller.actor.sub)) return forbidden()
+  if (agent.ergoDisclosure && caller.agent) return forbidden()
+  if (agent.ergoDisclosure && !disclosed) return invalid('ergoInputSHA256', 'assigning this agent needs a confirmed title and description of an existing issue')
   return { assignee: { sub, name: agent.name, kind: 'agent' }, delegator: caller.agent ? caller.agent.owner : personOf(caller.actor) }
 }
 
@@ -1297,7 +1305,7 @@ async function createIssue(request: Request): Promise<Response> {
   if (!state.statuses.some((status) => status.id === statusId)) return invalid('statusId', 'unknown status')
   if (input.assigneeSub !== undefined && input.assigneeSub !== null && typeof input.assigneeSub !== 'string') return invalid('assigneeSub', 'assigneeSub must be a string')
   if (completionRefused(statusId)) return forbidden()
-  const assigned = typeof input.assigneeSub === 'string' ? resolveAssignee(input.assigneeSub, who().actor.sub) : { assignee: null, delegator: null }
+  const assigned = typeof input.assigneeSub === 'string' ? resolveAssignee(input.assigneeSub, who().actor.sub, false) : { assignee: null, delegator: null }
   if (assigned instanceof Response) return assigned
   if (input.labelIds !== undefined && (!isStringArray(input.labelIds) || input.labelIds.some((id) => !state.labels.some((label) => label.id === id)))) return invalid('labelIds', 'unknown label')
   if (input.parentId !== undefined && input.parentId !== null && (typeof input.parentId !== 'string' || !issueById(input.parentId))) return invalid('parentId', 'unknown parent')
@@ -1349,9 +1357,10 @@ async function createIssue(request: Request): Promise<Response> {
 async function updateIssue(issue: StoredIssue, request: Request): Promise<Response> {
   const input = await body(request)
   if (!input) return invalid('', 'A JSON object is required')
-  const known = ['title', 'description', 'type', 'priority', 'statusId', 'assigneeSub', 'labelIds', 'parentId', 'blocks', 'dueOn', 'report', 'projectId', 'estimate', 'sprintId', 'expectedUpdatedAt']
+  const known = ['title', 'description', 'type', 'priority', 'statusId', 'assigneeSub', 'labelIds', 'parentId', 'blocks', 'dueOn', 'report', 'projectId', 'estimate', 'sprintId', 'expectedUpdatedAt', 'ergoInputSHA256']
   const unknownKey = Object.keys(input).find((key) => !known.includes(key))
   if (unknownKey) return invalid(unknownKey, `unknown field ${unknownKey}`)
+  if ('ergoInputSHA256' in input && input.ergoInputSHA256 !== (await ergoInputSHA256(issue.title, issue.description))) return conflict('the title or description is not what was confirmed')
   const caller = who()
   const controls = !caller.agent || issue.assignee?.sub === caller.actor.sub || issue.reporter.sub === caller.actor.sub
   if ('expectedUpdatedAt' in input) {
@@ -1377,7 +1386,8 @@ async function updateIssue(issue: StoredIssue, request: Request): Promise<Respon
   if ('assigneeSub' in input && input.assigneeSub !== null && typeof input.assigneeSub !== 'string') return invalid('assigneeSub', 'assigneeSub must be a string or null')
   const assigneeChanged = 'assigneeSub' in input && (input.assigneeSub ?? null) !== (issue.assignee?.sub ?? null)
   if (assigneeChanged && !controls) return forbidden()
-  const assigned = !assigneeChanged ? undefined : typeof input.assigneeSub === 'string' ? resolveAssignee(input.assigneeSub, issue.reporter.sub) : { assignee: null, delegator: null }
+  const disclosed = 'ergoInputSHA256' in input && 'expectedUpdatedAt' in input && !('title' in input) && !('description' in input)
+  const assigned = !assigneeChanged ? undefined : typeof input.assigneeSub === 'string' ? resolveAssignee(input.assigneeSub, issue.reporter.sub, disclosed) : { assignee: null, delegator: null }
   if (assigned instanceof Response) return assigned
   if ('labelIds' in input && (!isStringArray(input.labelIds) || input.labelIds.some((id) => !state.labels.some((label) => label.id === id)))) return invalid('labelIds', 'unknown label')
   if ('parentId' in input && input.parentId !== null) {
@@ -2211,7 +2221,7 @@ export async function trackerRoutes(request: Request, url: URL): Promise<Respons
 
   if (route === 'POST /__mock/reset') {
     const input = await body(request)
-    state = seedAgents(seedTracker(input?.projects === 'none' ? { withProjects: false } : {}))
+    state = seedAgents(seedTracker(input?.projects === 'none' ? { withProjects: false } : {}), input?.ergo)
     return json({ reset: true })
   }
   if (route === 'POST /__mock/caller') {

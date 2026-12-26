@@ -69,6 +69,13 @@ type RunStart struct {
 }
 
 func (t *Tx) StartRun(issueID string, input RunStart, actor domain.Actor) (domain.Run, error) {
+	if t.ergoAgent(actor.Sub) {
+		return domain.Run{}, httpx.Forbidden()
+	}
+	return t.startRun(issueID, input, actor)
+}
+
+func (t *Tx) startRun(issueID string, input RunStart, actor domain.Actor) (domain.Run, error) {
 	issue, err := t.Issue(issueID)
 	if err != nil {
 		return domain.Run{}, err
@@ -247,6 +254,15 @@ func (t *Tx) CancelRun(id string, actor domain.Actor) (domain.Run, error) {
 	if actor.Kind == "agent" {
 		if err := t.authorizeRunWriter(id); err != nil {
 			return run, err
+		}
+	}
+	if actor.Key && actor.Kind != "agent" {
+		strict, err := t.ergoRun(id)
+		if err != nil {
+			return run, err
+		}
+		if strict {
+			return run, httpx.Forbidden()
 		}
 	}
 	if err := t.closeRun(id, "canceled", "canceled_by:"+actor.Sub, actor.Person); err != nil {

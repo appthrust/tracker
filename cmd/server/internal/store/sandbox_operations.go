@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"github.com/appthrust/appserver-go/appserver/httpx"
+	"github.com/appthrust/tracker/cmd/internal/ergorun"
 	"github.com/appthrust/tracker/cmd/server/internal/domain"
 )
 
@@ -24,19 +25,69 @@ func (t *Tx) activeSandbox(assignmentID string) (sandboxState, error) {
 	if t.sandboxAgent == "" || !sandboxAssignmentID.MatchString(assignmentID) {
 		return sandboxState{}, httpx.Forbidden()
 	}
-	s, err := scanSandbox(t.SQL.QueryRowContext(t.Context, sandboxRuns+`SELECT `+sandboxColumns+` FROM jobs
- WHERE assignment_id=$4 AND stopped='' AND action='exec' AND claim_until > $3`, t.WorkspaceID, t.sandboxAgent, t.now(), assignmentID))
-	if errors.Is(err, sql.ErrNoRows) {
+	s, err := t.sandboxState(t.now(), `assignment_id=$7 AND stopped='' AND action='exec' AND claim_until > $3`, assignmentID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && s.stopped != "") {
 		return sandboxState{}, httpx.Forbidden()
 	}
 	return s, err
 }
 
-func (t *Tx) SandboxOperation(caller SandboxCaller, operation string, input SandboxInput) (any, error) {
+// Both gateways share a request-ID namespace. Only the Tracker gateway
+// may bind an unclaimed Pod; inference must match a previous binding.
+func (t *Tx) sandboxCaller(caller SandboxCaller) (sandboxState, error) {
 	if !t.workspaceLocked || !domain.Text(caller.PodUID, 1, 128) || !domain.Text(caller.RequestID, 1, 128) {
-		return nil, httpx.Forbidden()
+		return sandboxState{}, httpx.Forbidden()
 	}
 	s, err := t.activeSandbox(caller.AssignmentID)
+	if err != nil {
+		return sandboxState{}, err
+	}
+	if s.podUID != "" && s.podUID != caller.PodUID {
+		return sandboxState{}, httpx.Forbidden()
+	}
+	var replay bool
+	if err := t.SQL.QueryRowContext(t.Context, `SELECT EXISTS(SELECT 1 FROM tracker_sandbox_audit WHERE workspace_id=$1 AND request_id=$2)`, t.WorkspaceID, caller.RequestID).Scan(&replay); err != nil {
+		return sandboxState{}, err
+	}
+	if replay {
+		return sandboxState{}, httpx.Conflict("The sandbox request was already used")
+	}
+	return s, nil
+}
+
+// AdmitInference is called only by the private inference listener after a
+// fresh incarnation check. Consumption and its audit commit before the 204;
+// an unknown response can never be exchanged for another authorization.
+func (t *Tx) AdmitInference(caller SandboxCaller, input ergorun.Admission) error {
+	p := t.Ergo
+	if p == nil {
+		return httpx.Forbidden()
+	}
+	s, err := t.sandboxCaller(caller)
+	if err != nil {
+		return err
+	}
+	if s.podUID == "" || input != (ergorun.Admission{
+		ApprovalID: p.ApprovalID, BindingUID: p.BindingUID, TemplateUID: p.TemplateUID, MemberUID: p.MemberUID,
+		Model: ergorun.Model, InputSHA256: s.digest, InputBytes: s.inputBytes,
+	}) {
+		return httpx.Forbidden()
+	}
+	now := t.now()
+	var id string
+	err = t.SQL.QueryRowContext(t.Context, `UPDATE tracker_sandbox_run SET inference_request_id=$2,inference_at=$3
+ WHERE run_id=$1 AND inference_request_id IS NULL AND claim_until>$3 AND expires_at>$3 RETURNING run_id`, s.RunID, caller.RequestID, now).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return httpx.Conflict("The inference grant is no longer available")
+	}
+	if err != nil {
+		return err
+	}
+	return t.auditSandbox(s, caller, "admit-inference", "ok")
+}
+
+func (t *Tx) SandboxOperation(caller SandboxCaller, operation string, input SandboxInput) (any, error) {
+	s, err := t.sandboxCaller(caller)
 	if err != nil {
 		return nil, err
 	}
@@ -51,23 +102,20 @@ func (t *Tx) SandboxOperation(caller SandboxCaller, operation string, input Sand
 	if operation == "finish" {
 		outcome = input.Outcome
 	}
-	if err := t.Exec(`INSERT INTO tracker_sandbox_audit(workspace_id,request_id,assignment_id,pod_uid,agent_id,run_id,issue_id,operation,outcome,at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, t.WorkspaceID, caller.RequestID, caller.AssignmentID, caller.PodUID, s.agent.ID, s.RunID, s.issueID, operation, outcome, t.now()); err != nil {
+	if err := t.auditSandbox(s, caller, operation, outcome); err != nil {
 		return nil, err
 	}
 	return response, nil
 }
 
+func (t *Tx) auditSandbox(s sandboxState, caller SandboxCaller, operation, outcome string) error {
+	return t.Exec(`INSERT INTO tracker_sandbox_audit(workspace_id,request_id,assignment_id,pod_uid,agent_id,run_id,issue_id,operation,outcome,at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, t.WorkspaceID, caller.RequestID, caller.AssignmentID, caller.PodUID, s.agent.ID, s.RunID, s.issueID, operation, outcome, t.now())
+}
+
 func (t *Tx) applySandboxOperation(s sandboxState, caller SandboxCaller, operation string, input SandboxInput) (any, error) {
-	if s.podUID != "" && s.podUID != caller.PodUID {
+	if t.Ergo != nil && s.podUID == "" && operation != "authorize" && operation != "assignment" {
 		return nil, httpx.Forbidden()
-	}
-	var replay bool
-	if err := t.SQL.QueryRowContext(t.Context, `SELECT EXISTS(SELECT 1 FROM tracker_sandbox_audit WHERE workspace_id=$1 AND request_id=$2)`, t.WorkspaceID, caller.RequestID).Scan(&replay); err != nil {
-		return nil, err
-	}
-	if replay {
-		return nil, httpx.Conflict("The sandbox request was already used")
 	}
 	if s.podUID == "" {
 		// Bind once, including on /authorize. A Pod already associated with
@@ -91,11 +139,24 @@ func (t *Tx) applySandboxOperation(s sandboxState, caller SandboxCaller, operati
 	case "authorize":
 		return nil, nil
 	case "assignment":
+		if t.Ergo != nil {
+			return map[string]any{"runId": s.RunID, "issue": map[string]string{
+				"id": s.issueID, "title": s.title, "description": s.description,
+			}}, nil
+		}
 		return t.sandboxAssignment(s)
 	case "comments":
-		comment, err := t.CreateComment(s.issueID, input.Body, actor.Person)
+		if t.Ergo != nil && (!s.admitted || s.commentID != "") {
+			return nil, httpx.Forbidden()
+		}
+		comment, err := scoped.CreateComment(s.issueID, input.Body, actor.Person)
 		if err != nil {
 			return nil, err
+		}
+		if t.Ergo != nil {
+			if err := t.Exec(`UPDATE tracker_sandbox_run SET output_comment_id=$2 WHERE run_id=$1`, s.RunID, comment.ID); err != nil {
+				return nil, err
+			}
 		}
 		return map[string]string{"id": comment.ID}, nil
 	case "heartbeat":
@@ -105,12 +166,33 @@ func (t *Tx) applySandboxOperation(s sandboxState, caller SandboxCaller, operati
 		}
 		return map[string]any{"runId": run.ID, "state": run.State, "leaseExpiresAt": run.LeaseExpiresAt}, nil
 	case "requests":
+		if t.Ergo != nil {
+			return nil, httpx.Forbidden()
+		}
 		request, err := scoped.CreateRequest(s.issueID, RequestCreate{Kind: input.Kind, Title: input.Title, Body: input.Body, Options: input.Options, RunID: &s.RunID}, actor, nil)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]string{"id": request.ID, "state": request.State}, nil
 	case "finish":
+		if t.Ergo != nil {
+			// The single posted answer is also the human review payload.
+			// Do not give the agent a second, independent output channel.
+			input.Summary = ""
+			if input.Outcome == "succeeded" {
+				if s.commentID == "" {
+					return nil, httpx.Forbidden()
+				}
+				err := t.SQL.QueryRowContext(t.Context, `SELECT body FROM tracker_comment
+ WHERE id=$1 AND issue_id=$2 AND author_sub=$3 AND deleted_at IS NULL`, s.commentID, s.issueID, actor.Sub).Scan(&input.Summary)
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil, httpx.Forbidden()
+				}
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		run, err := scoped.FinishRun(s.RunID, RunFinish{Outcome: input.Outcome, Summary: input.Summary}, actor)
 		if err != nil {
 			return nil, err

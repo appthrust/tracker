@@ -27,7 +27,16 @@ func (t *Tx) Agent(id string) (domain.Agent, error) {
 }
 
 func (t *Tx) AgentBySubject(subject string) (domain.Actor, error) {
-	a, err := scanAgent(t.SQL.QueryRowContext(t.Context, `SELECT `+agentColumns+` FROM tracker_agent a WHERE a.workspace_id=$1 AND a.handle=$3`, t.WorkspaceID, t.now(), subject))
+	// A registered external key is never the identity of the dedicated Pod.
+	if t.Ergo != nil && subject == t.Ergo.AgentHandle {
+		return domain.Actor{}, httpx.Forbidden()
+	}
+	// A request routed to an older revision must respect the current
+	// reservation too, not just the policy that process loaded at startup.
+	a, err := scanAgent(t.SQL.QueryRowContext(t.Context, `SELECT `+agentColumns+` FROM tracker_agent a
+ WHERE a.workspace_id=$1 AND a.handle=$3 AND NOT EXISTS (
+ SELECT 1 FROM tracker_sandbox_approval p WHERE p.workspace_id=a.workspace_id AND p.agent_id=a.id AND p.revoked_at IS NULL
+ )`, t.WorkspaceID, t.now(), subject))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Actor{}, httpx.Fail(403, "key_subject", "The access key subject is not registered; call POST /api/tracker/v1/agents/register")
 	}
@@ -52,6 +61,7 @@ func (t *Tx) Agents(includeDisabled bool) ([]domain.Agent, error) {
 		if err != nil {
 			return nil, err
 		}
+		a.ErgoDisclosure = t.Ergo != nil && a.Handle == t.Ergo.AgentHandle
 		list = append(list, a)
 	}
 	return list, rows.Err()
@@ -195,6 +205,12 @@ func (t *Tx) delegation(person domain.Person, assignee *domain.Person, previous 
 	if !domain.Can(actor, domain.AssignAgent, domain.Target{OwnerSub: assignee.Sub, ReporterSub: reporter}) {
 		return nil, nil, httpx.Forbidden()
 	}
+	if t.Ergo != nil && (target.Agent.Handle == t.Ergo.AgentHandle || target.Agent.ID == t.Ergo.AgentID || target.Agent.Handle == t.sandboxAgent) {
+		if previous == nil || actor.Kind != "person" || target.Agent.Handle != t.sandboxAgent ||
+			target.Agent.ID != t.Ergo.AgentID || target.Agent.Handle != t.Ergo.AgentHandle {
+			return nil, nil, httpx.Forbidden()
+		}
+	}
 	// Repeating the assignee, even as the agent that reported the issue,
 	// cannot transfer the original person's review to another delegator.
 	if target.Agent.Handle == t.sandboxAgent && previous != nil && previous.Assignee != nil && previous.Assignee.Sub == assignee.Sub {
@@ -232,6 +248,7 @@ func (t *Tx) PatchAgent(id string, input AgentPatch, owner *domain.Person, actor
 	if err != nil {
 		return a, err
 	}
+	ownerChanged := owner != nil && owner.Sub != a.Owner.Sub
 	if input.Name != nil {
 		a.Name = strings.TrimSpace(*input.Name)
 	}
@@ -254,8 +271,10 @@ func (t *Tx) PatchAgent(id string, input AgentPatch, owner *domain.Person, actor
 		t.WorkspaceID, id, a.Name, a.Description, a.Owner.Sub, a.Owner.Name, a.Disabled, t.now()); err != nil {
 		return a, err
 	}
-	if a.Disabled {
-		rows, err := t.SQL.QueryContext(t.Context, `SELECT r.id FROM tracker_run r JOIN tracker_issue i ON i.id=r.issue_id WHERE i.workspace_id=$1 AND r.agent_id=$2 AND r.state IN ('running','waiting') ORDER BY r.id`, t.WorkspaceID, id)
+	if a.Disabled || ownerChanged {
+		rows, err := t.SQL.QueryContext(t.Context, `SELECT r.id FROM tracker_run r JOIN tracker_issue i ON i.id=r.issue_id
+ WHERE i.workspace_id=$1 AND r.agent_id=$2 AND r.state IN ('running','waiting')
+ AND ($3 OR EXISTS (SELECT 1 FROM tracker_sandbox_run m WHERE m.run_id=r.id AND m.approval_id IS NOT NULL)) ORDER BY r.id`, t.WorkspaceID, id, a.Disabled)
 		if err != nil {
 			return a, err
 		}
@@ -278,7 +297,11 @@ func (t *Tx) PatchAgent(id string, input AgentPatch, owner *domain.Person, actor
 				return a, err
 			}
 		}
-		if err := t.withdrawRequests(`q.from_sub=$2`, "agent:"+id, actor.Person); err != nil {
+		predicate := `q.from_sub=$2`
+		if !a.Disabled {
+			predicate += ` AND EXISTS (SELECT 1 FROM tracker_sandbox_run m WHERE m.run_id=q.run_id AND m.approval_id IS NOT NULL)`
+		}
+		if err := t.withdrawRequests(predicate, "agent:"+id, actor.Person); err != nil {
 			return a, err
 		}
 	}
@@ -288,5 +311,8 @@ func (t *Tx) PatchAgent(id string, input AgentPatch, owner *domain.Person, actor
 // ObserveAgent is called after assertion authentication, including GET requests.
 // The predicate bounds writes to once per minute across every key for a handle.
 func (t *Tx) ObserveAgent(handle string) error {
+	if t.Ergo != nil && handle == t.Ergo.AgentHandle {
+		return nil
+	}
 	return t.Exec(`UPDATE tracker_agent SET last_seen_at=$3 WHERE workspace_id=$1 AND handle=$2 AND NOT disabled AND (last_seen_at IS NULL OR last_seen_at <= $3::timestamptz - interval '1 minute')`, t.WorkspaceID, handle, t.now())
 }

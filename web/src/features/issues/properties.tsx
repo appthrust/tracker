@@ -7,7 +7,7 @@
 // disabled with the reason.
 import { useQuery } from '@tanstack/react-query'
 import { CircleDashed, Ruler, Tag, UserRound } from 'lucide-react'
-import { useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
+import { useCallback, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
 import { allIssuesQuery, childrenQuery, peopleQuery, sprintsQuery, useUpdateIssue, type IssueEdit } from '../../api/queries'
 import type { Actor, Agent, Issue, IssueSummary, IssueType, Person, Priority, Size, Sprint } from '../../api/tracker'
 import { useText, type Translate } from '../../i18n'
@@ -16,6 +16,7 @@ import { canBeType, ISSUE_TYPES, parentLevelOf, PRIORITIES } from '../../model/i
 import { SIZES, sprintChoiceProblem } from '../../model/sprints'
 import { Avatar, cn, errorDetail, errorMessageId, Picker, showToast, type PickerOption } from '../../ui'
 import { ActorAvatar, AgentTag } from '../agents/actor'
+import { ErgoDisclosureDialog } from '../agents/ergo-disclosure'
 import { EstimateBadge, SprintIcon } from '../sprints/sprint-ui'
 import { ProjectPicker, ProjectPill, ProjectSwatch } from './projects'
 import { useReference } from './use-reference'
@@ -145,9 +146,11 @@ export function agentActor(agent: Agent): Actor {
  * and the current assignees), then "Delegate to an agent" — active agents
  * with what to delegate to them. Disabled agents are never offered; an issue
  * that still has one shows it as its current value. `actors` maps every
- * offered subject to its Actor for the optimistic update.
+ * offered subject to its Actor for the optimistic update. An agent with
+ * `ergoDisclosure` is disabled unless `offerDisclosure`: only callers that
+ * show its confirmation, or that assign nothing (filters), may offer it.
  */
-export function usePeopleOptions(query: string, enabled: boolean, extra: (Actor | Person | null)[]) {
+export function usePeopleOptions(query: string, enabled: boolean, extra: (Actor | Person | null)[], offerDisclosure = false) {
   const { t } = useText()
   const { me, activeAgents } = useReference()
   const people = useQuery({ ...peopleQuery(query), enabled })
@@ -166,14 +169,18 @@ export function usePeopleOptions(query: string, enabled: boolean, extra: (Actor 
       hint: person.sub === me.sub ? t('tracker.nav.you') : undefined,
       group: agents.length > 0 ? t('tracker.agent.people') : undefined,
     })),
-    ...agents.map((agent) => ({
-      value: agentSub(agent.id),
-      label: agent.name,
-      icon: <Avatar person={{ name: agent.name, kind: 'agent' }} size="xs" />,
-      detail: `@${agent.handle}`,
-      description: [t('tracker.agent.ownedBy', { name: agent.owner.name }), agent.description].filter(Boolean).join(' · '),
-      group: t('tracker.agent.delegate'),
-    })),
+    ...agents.map((agent) => {
+      const disabled = Boolean(agent.ergoDisclosure) && !offerDisclosure
+      return {
+        value: agentSub(agent.id),
+        label: agent.name,
+        icon: <Avatar person={{ name: agent.name, kind: 'agent' }} size="xs" />,
+        disabled,
+        detail: disabled ? t('tracker.disclosure.openIssue') : `@${agent.handle}`,
+        description: [t('tracker.agent.ownedBy', { name: agent.owner.name }), agent.description].filter(Boolean).join(' · '),
+        group: t('tracker.agent.delegate'),
+      }
+    }),
   ]
   for (const agent of agents) byId.set(agentSub(agent.id), agentActor(agent))
   return { options, people: byId, unavailable: people.data?.source === 'unavailable' }
@@ -187,41 +194,55 @@ export function assigneeEdit(id: string, sub: string | null, actors: Map<string,
   return { id, input: { assigneeSub: sub }, assignee, delegator: isAgent(assignee) ? { sub: me.sub, name: me.name, avatarUrl: me.avatarUrl } : null }
 }
 
-export function AssigneePicker({ issue, variant = 'chip' }: { issue: IssueSummary; variant?: ChipVariant }) {
+/**
+ * The `row` form (issue detail) has the whole issue, so it can also assign an
+ * agent with `ergoDisclosure`: picking one only opens the confirmation that
+ * shows what is sent. Chips on lists and boards never offer such an agent.
+ */
+export function AssigneePicker(props: { issue: IssueSummary; variant?: 'chip' } | { issue: Issue; variant: 'row' }) {
+  const { issue, variant = 'chip' } = props
   const { t } = useText()
-  const { me } = useReference()
+  const { me, activeAgents } = useReference()
   const { update } = useIssueEditor()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const { options, people } = usePeopleOptions(query, open, [issue.assignee])
+  const [confirming, setConfirming] = useState<{ issueId: string; agent: Actor } | null>(null)
+  const closeConfirmation = useCallback(() => setConfirming(null), [])
+  const { options, people } = usePeopleOptions(query, open, [issue.assignee], variant === 'row')
   const name = issue.assignee?.name ?? t('tracker.property.unassigned')
   const label = isAgent(issue.assignee) ? t('tracker.agent.avatarLabel', { name, owner: issue.assignee.agent.owner.name }) : name
   return (
-    <Picker
-      label={t('tracker.property.changeAssignee')}
-      options={options}
-      selected={[issue.assignee?.sub ?? UNASSIGNED]}
-      open={open}
-      onOpenChange={setOpen}
-      onQueryChange={setQuery}
-      onPick={(value) => {
-        const sub = assigneeValue(value)
-        if (sub === (issue.assignee?.sub ?? null)) return
-        update(assigneeEdit(issue.id, sub, people, me))
-      }}
-      empty={t('tracker.picker.noPeople')}
-      align={variant === 'chip' ? 'end' : 'start'}
-    >
-      <Trigger variant={variant} label={`${t('tracker.property.assignee')}: ${label}`} className={variant === 'chip' ? 'px-0.5' : undefined}>
-        {issue.assignee ? <ActorAvatar actor={issue.assignee} size="xs" /> : <UserRound aria-hidden className="size-4 text-stone-400" />}
-        {variant === 'row' ? (
-          <span className={cn('flex min-w-0 items-center gap-1.5', !issue.assignee && 'text-stone-500')}>
-            <span className="truncate">{name}</span>
-            {isAgent(issue.assignee) ? <AgentTag disabled={issue.assignee.agent.disabled} /> : null}
-          </span>
-        ) : null}
-      </Trigger>
-    </Picker>
+    <>
+      <Picker
+        label={t('tracker.property.changeAssignee')}
+        options={options}
+        selected={[issue.assignee?.sub ?? UNASSIGNED]}
+        open={open}
+        onOpenChange={setOpen}
+        onQueryChange={setQuery}
+        onPick={(value) => {
+          const sub = assigneeValue(value)
+          if (sub === (issue.assignee?.sub ?? null)) return
+          const disclosing = activeAgents.find((agent) => agent.ergoDisclosure && agentSub(agent.id) === sub)
+          if (disclosing) setConfirming({ issueId: issue.id, agent: agentActor(disclosing) })
+          else update(assigneeEdit(issue.id, sub, people, me))
+        }}
+        empty={t('tracker.picker.noPeople')}
+        align={variant === 'chip' ? 'end' : 'start'}
+      >
+        <Trigger variant={variant} label={`${t('tracker.property.assignee')}: ${label}`} className={variant === 'chip' ? 'px-0.5' : undefined}>
+          {issue.assignee ? <ActorAvatar actor={issue.assignee} size="xs" /> : <UserRound aria-hidden className="size-4 text-stone-400" />}
+          {variant === 'row' ? (
+            <span className={cn('flex min-w-0 items-center gap-1.5', !issue.assignee && 'text-stone-500')}>
+              <span className="truncate">{name}</span>
+              {isAgent(issue.assignee) ? <AgentTag disabled={issue.assignee.agent.disabled} /> : null}
+            </span>
+          ) : null}
+        </Trigger>
+      </Picker>
+      {/* Bound to the issue it was opened for: the full page reuses this picker when it moves to another issue. */}
+      {props.variant === 'row' && confirming?.issueId === issue.id ? <ErgoDisclosureDialog issue={props.issue} agent={confirming.agent} delegator={me} onClose={closeConfirmation} /> : null}
+    </>
   )
 }
 

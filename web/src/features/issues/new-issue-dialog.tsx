@@ -77,12 +77,15 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
   const parentProblem = hierarchyProblem(t, { type }, parent)
   // Lineage-exclusive: the parent already in the chosen sprint keeps its children out (the server checks every depth).
   const sprintProblem = type !== 'epic' && sprintId && parent?.sprint?.id === sprintId ? t('tracker.sprint.problem.lineage') : undefined
+  // An agent chosen before a refetch marked it as needing the disclosure confirmation stays selected; it cannot be assigned while creating.
+  const chosenAssignee = people.options.find((option) => option.value === assignee)
+  const assigneeProblem = chosenAssignee?.disabled ? t('tracker.disclosure.oneByOneTitle', { agent: chosenAssignee.label }) : undefined
   const close = () => setUi({ newIssue: null })
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault()
     setSubmitted(true)
-    if (Object.keys(problems).length > 0 || parentProblem || sprintProblem || busy.current) return
+    if (Object.keys(problems).length > 0 || parentProblem || sprintProblem || assigneeProblem || busy.current) return
     busy.current = true
     try {
       const sub = assigneeValue(assignee || '__none')
@@ -231,8 +234,8 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
               ))}
             </SelectInput>
           </Field>
-          <Field id="new-issue-assignee" label={t('tracker.property.assignee')}>
-            <SelectInput id="new-issue-assignee" value={assignee} onChange={(event) => setAssignee(event.target.value)}>
+          <Field id="new-issue-assignee" label={t('tracker.property.assignee')} error={assigneeProblem}>
+            <SelectInput id="new-issue-assignee" value={assignee} invalid={Boolean(assigneeProblem)} onChange={(event) => setAssignee(event.target.value)}>
               {people.options
                 .filter((option) => !option.value.startsWith('agent:'))
                 .map((option) => (
@@ -245,7 +248,7 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
                   {people.options
                     .filter((option) => option.value.startsWith('agent:'))
                     .map((option) => (
-                      <option key={option.value} value={option.value}>
+                      <option key={option.value} value={option.value} disabled={option.disabled}>
                         {`${option.label} (${option.detail})`}
                       </option>
                     ))}

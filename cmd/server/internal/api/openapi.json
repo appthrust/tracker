@@ -8142,6 +8142,11 @@
               }
             ]
           },
+          "ergoInputSHA256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Only for a new assignment to the dedicated Ergo agent on an existing issue. The signed-in delegator must send expectedUpdatedAt and confirm the SHA-256 of the previewed UTF-8 prompt, including the fixed instructions. Access keys cannot confirm."
+          },
           "expectedUpdatedAt": {
             "type": "string",
             "format": "date-time"
@@ -8686,6 +8691,10 @@
           },
           "disabled": {
             "type": "boolean"
+          },
+          "ergoDisclosure": {
+            "type": "boolean",
+            "description": "Present and true in the agent list when assignment requires explicit confirmation of the text sent to Bedrock Ergo for global processing."
           },
           "registeredByKey": {
             "anyOf": [

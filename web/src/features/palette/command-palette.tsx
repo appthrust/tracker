@@ -122,8 +122,13 @@ function Palette() {
           label: option.label,
           icon: option.icon,
           hint: option.hint,
+          detail: option.disabled ? option.detail : undefined,
           checked: current.length > 0 && current.every((issue) => (issue.assignee?.sub ?? null) === sub),
           run: () => {
+            if (option.disabled) {
+              showToast({ tone: 'error', title: t('tracker.disclosure.oneByOneTitle', { agent: option.label }), detail: t('tracker.disclosure.oneByOneBody') })
+              return 'stay' as const
+            }
             // Every target gets the same assignee (and, for an agent, the signed-in person as delegator).
             const { input, assignee, delegator } = assigneeEdit(current[0]?.id ?? '', sub, people.people, me)
             apply(input, assignee, delegator)

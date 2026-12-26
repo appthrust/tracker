@@ -60,6 +60,9 @@ func (t *Tx) insertRequest(issue domain.Issue, input RequestCreate, from domain.
 }
 
 func (t *Tx) CreateRequest(issueID string, input RequestCreate, actor domain.Actor, to *domain.Person) (domain.Request, error) {
+	if t.ergoAgent(actor.Sub) {
+		return domain.Request{}, httpx.Forbidden()
+	}
 	issue, err := t.Issue(issueID)
 	if err != nil {
 		return domain.Request{}, err
@@ -118,6 +121,15 @@ func (t *Tx) AnswerRequest(id string, input RequestAnswer, actor domain.Actor) (
 	}
 	if request.State != "open" {
 		return request, httpx.Conflict("The request is not open")
+	}
+	if request.Kind == "review" && request.RunID != nil && (actor.Key || actor.Kind != "person" || actor.Sub != to) {
+		strict, err := t.ergoRun(*request.RunID)
+		if err != nil {
+			return request, err
+		}
+		if strict {
+			return request, httpx.Forbidden()
+		}
 	}
 	if len(input.Body) > 20<<10 || !domain.Text(input.Body, 0, 20<<10) {
 		return request, invalid("Answer body must be at most 20 KiB")

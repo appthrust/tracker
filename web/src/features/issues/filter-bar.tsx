@@ -93,13 +93,13 @@ export function FilterBar({
     ...CATEGORIES.map((category) => ({ value: `category:${category}`, label: t('tracker.filter.categoryOption', { category: t(`tracker.category.${category}`) }), icon: <Layers className="text-stone-400" /> })),
   ]
   const statusSelected = [...(filter.status ?? []), ...(filter.category ?? []).map((category) => `category:${category}`)]
-  const people = usePeopleOptions(peopleQuery, peopleOpen, [])
+  const people = usePeopleOptions(peopleQuery, peopleOpen, [], true)
   const assigneeOptions: PickerOption[] = [
     { value: 'me', label: t('tracker.filter.me'), icon: <Avatar person={me} size="xs" /> },
     ...people.options.map((option) => (option.value === assigneeValue(option.value) ? option : { ...option, value: 'none' })),
   ]
   // Every issue has a reporter, so there is no "unassigned" choice; "me" follows whoever is signed in.
-  const reporters = usePeopleOptions(reporterQuery, reporterOpen, [])
+  const reporters = usePeopleOptions(reporterQuery, reporterOpen, [], true)
   const reporterOptions: PickerOption[] = [
     { value: 'me', label: t('tracker.filter.me'), icon: <Avatar person={me} size="xs" /> },
     ...reporters.options.filter((option) => assigneeValue(option.value) !== null),

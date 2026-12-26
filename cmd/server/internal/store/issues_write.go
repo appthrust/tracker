@@ -49,6 +49,7 @@ type IssuePatch struct {
 	Priority          Field[string]        `json:"priority"`
 	StatusID          Field[string]        `json:"statusId"`
 	AssigneeSub       Field[string]        `json:"assigneeSub"`
+	ErgoInputSHA256   Field[string]        `json:"ergoInputSHA256"`
 	LabelIDs          Field[[]string]      `json:"labelIds"`
 	ProjectID         Field[string]        `json:"projectId"`
 	Estimate          Field[string]        `json:"estimate"`
@@ -269,7 +270,7 @@ func (t *Tx) CreateIssue(input IssueCreate, actor domain.Person, assignee *domai
 		return item, err
 	}
 	if sandbox != nil && !closed(status.Category) {
-		if err := t.startSandbox(item.ID, *sandbox); err != nil {
+		if err := t.startSandbox(&item, *sandbox, nil); err != nil {
 			return item, err
 		}
 	}
@@ -297,8 +298,8 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 	if reassigned && !control {
 		return old, httpx.Forbidden()
 	}
-	if who.Kind == "agent" && (reassigned || input.StatusID.Present) {
-		if err := t.guardManagedIssue(old, reassigned, input.StatusID); err != nil {
+	if (old.ActiveRun != nil || old.OpenRequestCount > 0) && (reassigned || input.StatusID.Present) {
+		if err := t.guardManagedIssue(old, reassigned, input.StatusID, who); err != nil {
 			return old, err
 		}
 	}
@@ -318,6 +319,14 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 		}
 	}
 	item.Title = strings.TrimSpace(item.Title)
+	inputChanged := old.Title != item.Title || old.Description != item.Description
+	if inputChanged && (who.Key || who.Kind == "agent") && (old.ActiveRun != nil || old.OpenRequestCount > 0) {
+		// Otherwise a key could withdraw a strict review by changing the
+		// text, then use tracker:complete on the now-unprotected issue.
+		if err := t.guardManagedRun(old.ID, true); err != nil {
+			return old, err
+		}
+	}
 	var sandbox *domain.Actor
 	if input.AssigneeSub.Present {
 		item.Assignee = nil
@@ -328,6 +337,9 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 		if err != nil {
 			return item, err
 		}
+	}
+	if input.ErgoInputSHA256.Present && (sandbox == nil || t.Ergo == nil) {
+		return old, httpx.Forbidden()
 	}
 	if input.ProjectID.Present {
 		item.ProjectID = input.ProjectID.Value
@@ -421,6 +433,14 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 			item.CompletedAt = domain.TransitionCompletedAt(after.Category, t.now())
 		}
 	}
+	if sandbox != nil && t.Ergo != nil {
+		if isClosed {
+			return old, httpx.Forbidden()
+		}
+		if err := t.approveErgo(&old, &item, &input, who, *sandbox); err != nil {
+			return old, err
+		}
+	}
 	if input.LabelIDs.Present {
 		if input.LabelIDs.Value == nil {
 			return item, invalid("labelIds cannot be null")
@@ -499,6 +519,25 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 			}
 		}
 	}
+	if !reassigned && !isClosed && inputChanged {
+		// Reverting the text must not revive a previous disclosure or review.
+		if old.ActiveRun != nil {
+			strict, err := t.ergoRun(old.ActiveRun.ID)
+			if err != nil {
+				return item, err
+			}
+			if strict {
+				if err := t.closeRun(old.ActiveRun.ID, "canceled", "input_changed", actor); err != nil {
+					return item, err
+				}
+			}
+		}
+		if old.OpenRequestCount > 0 {
+			if err := t.withdrawRequests(`q.issue_id=$2 AND q.kind='review' AND EXISTS (SELECT 1 FROM tracker_sandbox_run m WHERE m.run_id=q.run_id AND m.approval_id IS NOT NULL)`, item.ID, actor); err != nil {
+				return item, err
+			}
+		}
+	}
 	before, err := t.standing(old)
 	if err != nil {
 		return item, err
@@ -514,7 +553,7 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 		return item, err
 	}
 	if sandbox != nil && !isClosed {
-		if err := t.startSandbox(item.ID, *sandbox); err != nil {
+		if err := t.startSandbox(&item, *sandbox, input.ErgoInputSHA256.Value); err != nil {
 			return item, err
 		}
 	}

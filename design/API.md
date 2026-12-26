@@ -511,6 +511,32 @@ accepted. The agent never receives a Tracker API key, a Platform credential
 or the gateway's signing key. The ordinary Access Key rules below do not
 describe this private API.
 
+### Delegated Ergo disclosure
+
+A configured delegated agent advertises `ergoDisclosure: true` in the agent
+list. The human confirms an existing issue via `PATCH /issues/{id}` with
+`assigneeSub`, the reviewed `expectedUpdatedAt` and `ergoInputSHA256`. This
+is lowercase SHA-256 over the UTF-8 string from `cmd/internal/ergorun.Prompt`,
+including its fixed instruction, separators and unmodified title and description.
+The digest is an integrity check, not permission to disclose arbitrary text.
+Only a custodian-approved synthetic input and the designated human can start
+a Run. Its assignment response omits comments and previous answers.
+
+Only the inference identity can call private `POST /v1/admit-inference`. The
+gateway proves the assigned Pod and sends the actual model, input digest and
+byte length, admission and target identifiers, never the prompt. Tracker
+rechecks the current assignment after a fresh live observation. A 204 means
+the one attempt has already been consumed under the workspace lock. A lost
+reply must not cause another send. Cancellation and admission are ordered by
+that lock. A previously admitted request may finish after cancellation, but
+it cannot post a comment or open a review after cancellation. A successful
+finish requires the single admitted comment. Review answers are human-only.
+
+The separate dispatcher identity has only the four private
+`POST /v1/dispatch/{claim,complete,poll,reply}` operations. A live reply
+answers one challenge on the originating process. Never expose these routes
+through the normal Tracker API or emit request bodies in logs.
+
 ## Agents: people and AI agents on the same board
 
 An Access Key whose subject is `external` is a registered agent, not a person.

@@ -38,6 +38,8 @@ export type Agent = {
   lastSeenAt: string | null
   createdAt: string
   updatedAt: string
+  /** Present (true) when assigning it sends the issue's title and description to Bedrock Ergo: the assignment must carry `ergoInputSHA256`. */
+  ergoDisclosure?: boolean
 }
 export type CreateAgentInput = { handle: string; name: string; description?: string; ownerSub: string }
 /** Disabling cancels the agent's non-terminal runs. */
@@ -339,6 +341,8 @@ export type UpdateIssueInput = Partial<{
   sprintId: string | null
   /** The `updatedAt` the edit was made against; another write in between → 409 `conflict`. */
   expectedUpdatedAt: string
+  /** Only when assigning an agent with `ergoDisclosure`: the digest (model/ergo.ts) of the title and description the person confirmed. */
+  ergoInputSHA256: string
 }>
 export type CreateViewInput = { name: string; layout?: ViewLayout; groupBy?: GroupBy; filter?: Filter; sort?: Sort; shared?: boolean }
 export type UpdateViewInput = Partial<CreateViewInput>

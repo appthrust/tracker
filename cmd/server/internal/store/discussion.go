@@ -27,6 +27,9 @@ func (t *Tx) Comment(id string) (domain.Comment, error) {
 	return scanComment(t.SQL.QueryRowContext(t.Context, `SELECT `+commentJSON+` FROM tracker_comment c JOIN tracker_issue i ON i.id=c.issue_id WHERE i.workspace_id=$1 AND c.id=$2 AND i.deleted_at IS NULL AND c.deleted_at IS NULL`, t.WorkspaceID, id))
 }
 func (t *Tx) CreateComment(issueID, body string, actor domain.Person) (domain.Comment, error) {
+	if t.ergoAgent(actor.Sub) && t.sandboxRun == "" {
+		return domain.Comment{}, httpx.Forbidden()
+	}
 	if err := validComment(body); err != nil {
 		return domain.Comment{}, err
 	}
@@ -56,6 +59,15 @@ func (t *Tx) PatchComment(id, body string, actor domain.Actor) (domain.Comment, 
 	}
 	if !domain.Can(actor, domain.EditComment, domain.Target{OwnerSub: c.Author.Sub}) {
 		return c, httpx.Forbidden()
+	}
+	if domain.ActorKind(c.Author.Sub) == "agent" {
+		var output bool
+		if err := t.SQL.QueryRowContext(t.Context, `SELECT EXISTS(SELECT 1 FROM tracker_sandbox_run WHERE output_comment_id=$1)`, c.ID).Scan(&output); err != nil {
+			return c, err
+		}
+		if output {
+			return c, httpx.Forbidden()
+		}
 	}
 	if err := validComment(body); err != nil {
 		return c, err

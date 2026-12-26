@@ -69,6 +69,8 @@ func TestSandboxGatewayTrustIsProjectSpecific(t *testing.T) {
 	require.Error(t, cfg.tlsConfig.VerifyConnection(state))
 	state.VerifiedChains = [][]*x509.Certificate{{leaf}}
 	require.NoError(t, cfg.tlsConfig.VerifyConnection(state))
+	leaf.EmailAddresses = []string{"tracker@example.test"}
+	require.NoError(t, cfg.tlsConfig.VerifyConnection(state))
 	for _, name := range []string{"tracker-gateway.pj-other.internal", "*.pj-test.internal"} {
 		leaf.DNSNames = []string{name}
 		require.Error(t, cfg.tlsConfig.VerifyConnection(state))
