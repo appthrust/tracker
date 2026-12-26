@@ -4,6 +4,7 @@ WORKDIR /src
 ARG TARGETOS
 ARG TARGETARCH
 COPY go.mod ./
+COPY cmd/internal/ergorun ./cmd/internal/ergorun
 COPY cmd/tracker-agent ./cmd/tracker-agent
 RUN --network=none CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags='-s -w' -o /tracker-agent ./cmd/tracker-agent
 
