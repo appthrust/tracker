@@ -33,7 +33,7 @@ import { ProjectDocumentsSection } from './project-documents'
 import { changePortfolioSearch, HEALTH_FILTERS, isPastTarget, matchesProject, orderProjects, PHASE_FILTERS, portfolioFilter, projectViews, readProjects, type ProjectFilter, type ProjectSummary } from './project-rules'
 import { ProjectTabs } from './project-tabs'
 import { ProjectTimeline } from './project-timeline'
-import { HEALTH_TEXT, HealthSummary, ProjectUpdates } from './project-updates'
+import { HEALTH_TEXT, HealthAction, ProjectUpdates, UpdateComposer } from './project-updates'
 
 const PHASE_TONE: Record<ProjectPhase, string> = {
   planned: 'bg-stone-100 text-stone-600 ring-stone-200',
@@ -177,7 +177,7 @@ export function ProjectsPage({ timeline = false }: { timeline?: boolean }) {
               <Loading />
             )
           ) : (
-            <>
+            <UpdateComposer projects={query.data}>
               {query.isError ? <ActionError error={query.error} /> : null}
               {query.data.length > 0 ? (
                 <div className="flex flex-col gap-3">
@@ -244,7 +244,7 @@ export function ProjectsPage({ timeline = false }: { timeline?: boolean }) {
               ) : (
                 results((projects) => <ProjectList projects={projects} />)
               )}
-            </>
+            </UpdateComposer>
           )}
         </div>
       </div>
@@ -280,7 +280,7 @@ function ProjectList({ projects }: { projects: readonly ProjectSummary[] }) {
           <div className="flex min-w-0 gap-2.5">
             <ProjectSwatch color={project.color} className="mt-1.5" />
             <div className="min-w-0 flex-1">
-              {/* The link covers the whole row. */}
+              {/* The health button sits above the stretched link. */}
               <HrefLink href={paths.project(project.id)} className={cn('text-sm font-medium break-words after:absolute after:inset-0', project.archived ? 'text-stone-600' : 'text-stone-900')}>
                 {project.name}
               </HrefLink>
@@ -295,7 +295,7 @@ function ProjectList({ projects }: { projects: readonly ProjectSummary[] }) {
           <div className="ml-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 lg:contents">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 lg:flex-col lg:items-start">
               <PhaseBadge phase={project.phase} />
-              <HealthSummary project={project} />
+              <HealthAction project={project} />
             </div>
             <TargetDate project={project} />
             {project.progress && project.progress.total > 0 ? (
@@ -454,7 +454,9 @@ function ProjectDetail({ project, refreshError }: { project: ProjectSummary; ref
             ) : null}
           </Section>
 
-          <ProjectUpdates project={project} />
+          <UpdateComposer projects={[project]}>
+            <ProjectUpdates project={project} />
+          </UpdateComposer>
 
           <MilestonesSection projectId={project.id} archived={project.archived} />
 

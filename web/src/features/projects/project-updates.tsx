@@ -3,14 +3,15 @@
 // never derived from dates or issues — so a project nobody reported on has
 // none. Reports cannot be edited; a later one corrects an earlier one.
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { ChevronRight, CircleCheck, MessageSquarePlus, OctagonAlert, TriangleAlert, type LucideIcon } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { ChevronRight, CircleCheck, MessageSquarePlus, OctagonAlert, Pencil, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { projectUpdatesQuery, usePostProjectUpdate } from '../../api/project-delivery'
 import type { ProjectHealth, ProjectUpdate } from '../../api/tracker'
 import type { MessageId } from '../../copy'
 import { useText } from '../../i18n'
 import { ActionError, Button, cn, Dialog, Field, formatDateTime, formatRelative, Loading, LoadFailed, Markdown, Notice, Section, showToast, TextArea } from '../../ui'
 import { ActorAvatar, ActorName } from '../agents/actor'
+import { MOD_KEY } from '../ui-state'
 import { isHistoryBehind, PROJECT_HEALTHS, PROJECT_UPDATE_MAX_BYTES, type ProjectSummary } from './project-rules'
 
 /** Health names; `none` is a project without any report. */
@@ -28,7 +29,7 @@ const HEALTH_LOOK: Record<ProjectHealth, { Icon: LucideIcon; tone: string }> = {
 }
 
 /** Icon and word, so the state never rests on color alone. */
-export function HealthBadge({ health, className }: { health: ProjectHealth | null; className?: string }) {
+function HealthBadge({ health, className }: { health: ProjectHealth | null; className?: string }) {
   const { t } = useText()
   if (!health) return <span className={cn('text-xs text-stone-500', className)}>{t(HEALTH_TEXT.none)}</span>
   const { Icon, tone } = HEALTH_LOOK[health]
@@ -57,18 +58,66 @@ export function HealthSummary({ project, className }: { project: ProjectSummary;
 }
 
 type Draft = { health: ProjectHealth | null; body: string }
-const EMPTY_DRAFT: Draft = { health: null, body: '' }
+const OpenUpdate = createContext<((id: string) => void) | null>(null)
 
-export function ProjectUpdates({ project }: { project: ProjectSummary }) {
+/** Own the editor above filtered rows: a health change can remove its own row. */
+export function UpdateComposer({ projects, children }: { projects: readonly ProjectSummary[]; children: ReactNode }) {
+  const drafts = useRef(new Map<string, Draft>())
+  const [editor, setEditor] = useState<{ id: string; initial?: Draft } | null>(null)
+  const project = editor ? projects.find((item) => item.id === editor.id) : undefined
+  return (
+    <OpenUpdate.Provider value={(id) => setEditor({ id, initial: drafts.current.get(id) })}>
+      {children}
+      {project ? (
+        <PostUpdateDialog
+          key={project.id}
+          project={project}
+          initial={editor?.initial}
+          onClose={(draft) => {
+            if (draft && (draft.body || draft.health)) drafts.current.set(project.id, draft)
+            else drafts.current.delete(project.id)
+            setEditor(null)
+          }}
+        />
+      ) : null}
+    </OpenUpdate.Provider>
+  )
+}
+
+export function HealthAction({ project, compact = false }: { project: ProjectSummary; compact?: boolean }) {
   const { t } = useText()
+  const open = useContext(OpenUpdate)
+  const status = compact ? <HealthBadge health={project.health} /> : <HealthSummary project={project} />
+  if (project.archived || !open) return status
+  const title = t('tracker.project.updateTitle', { name: project.name })
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      aria-label={`${title} · ${t(HEALTH_TEXT[project.health ?? 'none'])}`}
+      title={title}
+      onClick={() => open(project.id)}
+      className="relative inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-md border border-line bg-white px-2 py-1 text-left text-xs font-medium text-stone-600 hover:border-accent-line hover:bg-accent-soft hover:text-accent-strong md:min-h-7"
+    >
+      {project.health ? (
+        <>
+          {status}
+          <Pencil aria-hidden className="size-3 shrink-0 text-stone-500" />
+        </>
+      ) : (
+        <>
+          <MessageSquarePlus aria-hidden className="size-3.5 shrink-0" />
+          {t('tracker.project.postUpdate')}
+        </>
+      )}
+    </button>
+  )
+}
+
+function useUpdateHistory(project: ProjectSummary) {
   const query = useInfiniteQuery(projectUpdatesQuery(project.id))
-  const [composing, setComposing] = useState(false)
-  const [showHistory, setShowHistory] = useState(false)
-  // Kept here, so closing the dialog by accident loses no text.
-  const [draft, setDraft] = useState(EMPTY_DRAFT)
   const { data, isFetching, refetch } = query
   const latest = data?.pages[0]?.items[0]
-  const loaded = data?.pages.reduce((count, page) => count + page.items.length, 0) ?? 0
 
   // The history is not polled. The project list is, and its `lastUpdateAt`
   // tells when someone else has posted; each new value refreshes this once.
@@ -79,13 +128,23 @@ export function ProjectUpdates({ project }: { project: ProjectSummary }) {
     refreshedFor.current = project.lastUpdateAt
     void refetch()
   }, [behind, isFetching, project.lastUpdateAt, refetch])
+  return { query, latest, behind }
+}
+
+export function ProjectUpdates({ project }: { project: ProjectSummary }) {
+  const { t } = useText()
+  const open = useContext(OpenUpdate)
+  const [showHistory, setShowHistory] = useState(false)
+  const { query, latest, behind } = useUpdateHistory(project)
+  const { data, isFetching, refetch } = query
+  const loaded = data?.pages.reduce((count, page) => count + page.items.length, 0) ?? 0
 
   return (
     <Section
       title={t('tracker.project.latestUpdate')}
       actions={
-        project.archived ? undefined : (
-          <Button size="sm" icon={<MessageSquarePlus />} onClick={() => setComposing(true)}>
+        project.archived || !open ? undefined : (
+          <Button size="sm" icon={<Pencil />} aria-haspopup="dialog" onClick={() => open(project.id)}>
             {t('tracker.project.postUpdate')}
           </Button>
         )
@@ -144,7 +203,6 @@ export function ProjectUpdates({ project }: { project: ProjectSummary }) {
           </>
         )}
       </div>
-      {composing ? <PostUpdateDialog projectId={project.id} archived={project.archived} draft={draft} onDraft={setDraft} onClose={() => setComposing(false)} /> : null}
     </Section>
   )
 }
@@ -168,10 +226,25 @@ function UpdateCard({ update, latest = false, className }: { update: ProjectUpda
   )
 }
 
-/** `archived`: someone archived the project while this was open. The text stays readable to copy, but can no longer be posted. */
-function PostUpdateDialog({ projectId, archived, draft, onDraft, onClose }: { projectId: string; archived: boolean; draft: Draft; onDraft: (draft: Draft) => void; onClose: () => void }) {
+function PreviousUpdate({ project }: { project: ProjectSummary }) {
   const { t } = useText()
-  const post = usePostProjectUpdate(projectId)
+  const { query, latest, behind } = useUpdateHistory(project)
+  if (query.isError) return <LoadFailed error={query.error} onRetry={() => void query.refetch()} />
+  if (behind || !latest) return <Loading />
+  return (
+    <div className="max-h-36 overflow-y-auto rounded-lg border border-line bg-stone-50 px-3 py-2.5">
+      <p className="mb-1.5 text-xs font-medium text-stone-500">{t('tracker.project.latestUpdate')}</p>
+      <UpdateCard update={latest} />
+    </div>
+  )
+}
+
+function PostUpdateDialog({ project, initial, onClose }: { project: ProjectSummary; initial?: Draft; onClose: (draft?: Draft) => void }) {
+  const { t } = useText()
+  const { archived } = project
+  const post = usePostProjectUpdate(project.id)
+  const [draft, onDraft] = useState<Draft>(initial ?? { health: null, body: '' })
+  const [preview, setPreview] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const healthId = useId()
   const firstHealth = useRef<HTMLInputElement>(null)
@@ -192,7 +265,6 @@ function PostUpdateDialog({ projectId, archived, draft, onDraft, onClose }: { pr
       { health, body },
       {
         onSuccess: () => {
-          onDraft(EMPTY_DRAFT)
           onClose()
           showToast({ tone: 'success', title: t('tracker.project.updatePosted') })
         },
@@ -204,28 +276,30 @@ function PostUpdateDialog({ projectId, archived, draft, onDraft, onClose }: { pr
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !post.isPending) onClose()
+        if (!open && !post.isPending) onClose(draft)
       }}
-      title={t('tracker.project.postUpdate')}
+      size="lg"
+      title={<span className="break-words">{t('tracker.project.updateTitle', { name: project.name })}</span>}
       description={t('tracker.project.postUpdateLead')}
     >
       <form noValidate onSubmit={submit} className="space-y-4">
+        {project.health ? <PreviousUpdate project={project} /> : null}
         <fieldset aria-describedby={healthError ? `${healthId}-error` : undefined}>
           <legend className="flex items-center gap-2 text-sm font-medium text-stone-800">
             {t('tracker.project.health')}
             <span className="rounded bg-stone-100 px-1.5 py-px text-[11px] font-medium text-stone-500">{t('tracker.common.required')}</span>
           </legend>
-          <div className="mt-1.5 grid gap-2 sm:grid-cols-3">
+          <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:gap-2">
             {PROJECT_HEALTHS.map((value, index) => {
               const { Icon, tone } = HEALTH_LOOK[value]
               return (
                 <label
                   key={value}
-                  className={cn('flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm', health === value ? 'border-accent bg-accent-soft' : 'border-stone-300 bg-white hover:border-stone-400')}
+                  className={cn('flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-md border px-1 text-xs has-focus-visible:outline-2 has-focus-visible:outline-accent sm:gap-2 sm:px-3 sm:text-sm', health === value ? 'border-accent bg-accent-soft' : 'border-line bg-white hover:border-stone-400')}
                 >
                   <input
                     ref={index === 0 ? firstHealth : undefined}
-                    autoFocus={index === 0}
+                    autoFocus={health ? health === value : index === 0}
                     type="radio"
                     name={healthId}
                     value={value}
@@ -233,7 +307,7 @@ function PostUpdateDialog({ projectId, archived, draft, onDraft, onClose }: { pr
                     checked={health === value}
                     disabled={post.isPending}
                     onChange={() => onDraft({ ...draft, health: value })}
-                    className="accent-[var(--color-accent)]"
+                    className="accent-[var(--color-accent)] max-sm:sr-only"
                   />
                   <span className={cn('inline-flex items-center gap-1 font-medium', tone)}>
                     <Icon aria-hidden className="size-4" />
@@ -249,17 +323,37 @@ function PostUpdateDialog({ projectId, archived, draft, onDraft, onClose }: { pr
             </p>
           ) : null}
         </fieldset>
-        <Field id="project-update-body" label={t('tracker.project.updateBody')} required hint={t('tracker.project.updateBodyHint')} error={bodyError}>
-          <TextArea
-            ref={bodyInput}
-            id="project-update-body"
-            rows={6}
-            value={body}
-            placeholder={t('tracker.project.updateBodyPlaceholder')}
-            invalid={Boolean(bodyError)}
-            disabled={post.isPending}
-            onChange={(event) => onDraft({ ...draft, body: event.target.value })}
-          />
+        <Field
+          id="project-update-body"
+          label={t('tracker.project.updateBody')}
+          required
+          hint={t('tracker.project.updateBodyHint')}
+          error={bodyError}
+          aside={
+            <button type="button" className="min-h-7 rounded px-1.5 text-accent-strong hover:bg-accent-soft" disabled={!body.trim() || tooLong} onClick={() => setPreview(!preview)}>
+              {t(preview ? 'tracker.doc.write' : 'tracker.doc.preview')}
+            </button>
+          }
+        >
+          <div hidden={preview}>
+            <TextArea
+              ref={bodyInput}
+              id="project-update-body"
+              rows={6}
+              required
+              value={body}
+              placeholder={t('tracker.project.updateBodyPlaceholder')}
+              invalid={Boolean(bodyError)}
+              disabled={post.isPending}
+              onChange={(event) => onDraft({ ...draft, body: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
+                event.preventDefault()
+                event.currentTarget.form?.requestSubmit()
+              }}
+            />
+          </div>
+          {preview ? <Markdown source={body} className="max-h-60 min-h-36 overflow-y-auto rounded-md border border-line px-3 py-2 break-words" /> : null}
         </Field>
         {archived ? (
           <Notice tone="warning" title={t('tracker.project.archivedTitle')}>
@@ -269,11 +363,12 @@ function PostUpdateDialog({ projectId, archived, draft, onDraft, onClose }: { pr
           <ActionError error={post.error} />
         ) : null}
         <div className="flex justify-end gap-2">
-          <Button onClick={onClose} disabled={post.isPending}>
+          <Button onClick={() => onClose(draft)} disabled={post.isPending}>
             {t('tracker.common.cancel')}
           </Button>
           <Button type="submit" tone="primary" loading={post.isPending} disabled={archived}>
             {t('tracker.project.postSubmit')}
+            {!preview ? <span aria-hidden className="ml-1 text-xs opacity-80 max-sm:hidden">{MOD_KEY} ↵</span> : null}
           </Button>
         </div>
       </form>

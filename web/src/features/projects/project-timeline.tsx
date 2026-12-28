@@ -16,7 +16,7 @@ import { ProjectSwatch } from '../issues/projects'
 import { COLOR_DOT, ProgressBar } from '../issues/visuals'
 import { useToday } from '../sprints/sprint-ui'
 import { isPastTarget, type ProjectSummary } from './project-rules'
-import { HealthBadge } from './project-updates'
+import { HealthAction } from './project-updates'
 import {
   columnGroups,
   dateOfDay,
@@ -372,7 +372,7 @@ function ProjectInfo({ project, dates, linkRef, className }: { project: ProjectS
           {isPastTarget(project, today) ? <span className="ml-1 font-medium whitespace-nowrap text-busy-ink">{t('tracker.timeline.targetPassed')}</span> : null}
         </p>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <HealthBadge health={project.health} />
+          <HealthAction project={project} compact />
           {progress && progress.total > 0 ? (
             <ProgressBar progress={progress} />
           ) : (

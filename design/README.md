@@ -207,8 +207,10 @@ not a prerequisite.
   The project lead is one person; participating teams work toward the
   same outcome without inheriting issue assignments. Milestones track
   dated deliverables within one project. Use `Shift+M` to assign selected
-  issues in the same project. Posting a health update shares the author's
-  assessment and keeps earlier reports available in the project history.
+  issues in the same project. Select Health in the project list, timeline
+  or overview to read the latest report and post a new assessment (On
+  track, At risk or Off track). Preview Markdown before posting, or press
+  Cmd/Ctrl+Enter in the editor. Earlier reports stay in the overview.
 - `/projects/timeline` compares project dates and dated milestones on one
   calendar. A missing date is not inferred from creation or activity.
 - `/projects/<id>/documents` holds designs, decisions and notes. Share a
