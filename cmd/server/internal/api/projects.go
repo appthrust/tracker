@@ -20,6 +20,11 @@ func (a *API) projectList(s *request) (any, int, error) {
 	return items[domain.Project]{list}, 200, err
 }
 
+func (a *API) projectTimeline(s *request) (any, int, error) {
+	list, err := s.tx.ProjectTimeline()
+	return items[domain.TimelineMarker]{list}, 200, err
+}
+
 func (a *API) projectGet(s *request) (any, int, error) {
 	item, err := s.tx.Project(s.r.PathValue("id"))
 	return item, 200, err
@@ -43,7 +48,7 @@ func (a *API) projectLeadName(s *request, sub *string) (*string, error) {
 
 func (a *API) projectCreate(s *request) (any, int, error) {
 	var input store.ProjectCreate
-	if err := decode(s, &input, "targetDate", "phase", "leadSub"); err != nil {
+	if err := decode(s, &input, "startDate", "targetDate", "phase", "leadSub"); err != nil {
 		return nil, 0, err
 	}
 	var err error
@@ -57,7 +62,7 @@ func (a *API) projectCreate(s *request) (any, int, error) {
 
 func (a *API) projectPatch(s *request) (any, int, error) {
 	var input store.ProjectPatch
-	if err := decode(s, &input, "targetDate", "phase", "leadSub"); err != nil {
+	if err := decode(s, &input, "startDate", "targetDate", "phase", "leadSub"); err != nil {
 		return nil, 0, err
 	}
 	var err error

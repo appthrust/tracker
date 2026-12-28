@@ -16,6 +16,7 @@ type ProjectCreate struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
 	Outcome     string   `json:"outcome"`
+	StartDate   *string  `json:"startDate"`
 	TargetDate  *string  `json:"targetDate"`
 	Phase       *string  `json:"phase"`
 	LeadSub     *string  `json:"leadSub"`
@@ -28,6 +29,7 @@ type ProjectPatch struct {
 	Name        *string       `json:"name"`
 	Description *string       `json:"description"`
 	Outcome     *string       `json:"outcome"`
+	StartDate   Field[string] `json:"startDate"`
 	TargetDate  Field[string] `json:"targetDate"`
 	Phase       Field[string] `json:"phase"`
 	LeadSub     Field[string] `json:"leadSub"`
@@ -41,7 +43,9 @@ type ProjectPatch struct {
 // never from a parent or the parent's other descendants.
 const projectWorkSQL = `d.type NOT IN ('epic','story') AND s.category<>'canceled'`
 const projectDoneSQL = `d.type NOT IN ('epic','story') AND s.category='completed'`
-const projectSelect = `SELECT p.id,p.name,p.description,p.outcome,to_char(p.target_date,'YYYY-MM-DD'),p.phase,
+const projectSelect = `SELECT p.id,p.name,p.description,p.outcome,
+	to_char(p.start_date,'YYYY-MM-DD'),to_char(p.target_date,'YYYY-MM-DD'),p.phase,
+	(SELECT count(*) FROM tracker_project_document WHERE workspace_id=p.workspace_id AND project_id=p.id),
 	p.color,p.archived_at IS NOT NULL,count(d.id),count(d.id) FILTER (WHERE s.category NOT IN ('completed','canceled')),
 	count(*) FILTER (WHERE ` + projectWorkSQL + `),count(*) FILTER (WHERE ` + projectDoneSQL + `),
 	coalesce(sum(` + pointsSQL + `) FILTER (WHERE ` + projectWorkSQL + `),0),
@@ -61,7 +65,8 @@ const projectGroupSQL = ` GROUP BY p.id,p.workspace_id,latest.health,latest.crea
 func scanProject(row scanner) (domain.Project, error) {
 	var item domain.Project
 	var sub, name sql.NullString
-	err := row.Scan(&item.ID, &item.Name, &item.Description, &item.Outcome, &item.TargetDate, &item.Phase,
+	err := row.Scan(&item.ID, &item.Name, &item.Description, &item.Outcome,
+		&item.StartDate, &item.TargetDate, &item.Phase, &item.DocumentCount,
 		&item.Color, &item.Archived, &item.IssueCount, &item.OpenIssueCount,
 		&item.Progress.Total, &item.Progress.Completed, &item.Progress.Points.Total, &item.Progress.Points.Completed,
 		&item.CreatedAt, &item.UpdatedAt, &sub, &name, pq.Array(&item.TeamIDs), &item.Health, &item.LastUpdateAt)
@@ -153,7 +158,7 @@ func (t *Tx) replaceProjectTeams(id string, before, after []string) error {
 func (t *Tx) CreateProject(input ProjectCreate, actor domain.Actor) (domain.Project, error) {
 	item := domain.Project{
 		ID: ulid.Make().String(), Name: strings.TrimSpace(input.Name), Description: input.Description, Color: "gray",
-		Outcome: input.Outcome, TargetDate: input.TargetDate, Phase: input.Phase,
+		Outcome: input.Outcome, StartDate: input.StartDate, TargetDate: input.TargetDate, Phase: input.Phase,
 	}
 	if !domain.Can(actor, domain.CreateProject, domain.Target{}) {
 		return item, httpx.Forbidden()
@@ -167,9 +172,10 @@ func (t *Tx) CreateProject(input ProjectCreate, actor domain.Actor) (domain.Proj
 	if err := t.validateProjectCoordination(&item, input.LeadSub, input.TeamIDs); err != nil {
 		return item, err
 	}
-	if err := t.Exec(`INSERT INTO tracker_project (id,workspace_id,name,description,color,outcome,target_date,phase,lead_sub,lead_name)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10,$9))`,
-		item.ID, t.WorkspaceID, item.Name, item.Description, item.Color, item.Outcome, item.TargetDate, item.Phase, input.LeadSub, input.LeadName); err != nil {
+	if err := t.Exec(`INSERT INTO tracker_project (id,workspace_id,name,description,color,outcome,start_date,target_date,phase,lead_sub,lead_name)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,coalesce($11,$10))`,
+		item.ID, t.WorkspaceID, item.Name, item.Description, item.Color, item.Outcome,
+		item.StartDate, item.TargetDate, item.Phase, input.LeadSub, input.LeadName); err != nil {
 		return item, err
 	}
 	if err := t.replaceProjectTeams(item.ID, nil, input.TeamIDs); err != nil {
@@ -195,6 +201,9 @@ func (t *Tx) PatchProject(id string, input ProjectPatch, actor domain.Actor) (do
 	if input.Outcome != nil {
 		item.Outcome = *input.Outcome
 	}
+	if input.StartDate.Present {
+		item.StartDate = input.StartDate.Value
+	}
 	if input.TargetDate.Present {
 		item.TargetDate = input.TargetDate.Value
 	}
@@ -219,9 +228,10 @@ func (t *Tx) PatchProject(id string, input ProjectPatch, actor domain.Actor) (do
 	}
 	if err := t.Exec(`UPDATE tracker_project SET name=$3,description=$4,color=$5,
 		archived_at=CASE WHEN $6 THEN coalesce(archived_at,now()) ELSE NULL END,
-		outcome=$7,target_date=$8,phase=$9,lead_sub=$10,lead_name=coalesce($11,$10),updated_at=now()
+		outcome=$7,start_date=$8,target_date=$9,phase=$10,lead_sub=$11,lead_name=coalesce($12,$11),updated_at=now()
 		WHERE workspace_id=$1 AND id=$2`,
-		t.WorkspaceID, id, item.Name, item.Description, item.Color, item.Archived, item.Outcome, item.TargetDate, item.Phase, leadSub, leadName); err != nil {
+		t.WorkspaceID, id, item.Name, item.Description, item.Color, item.Archived, item.Outcome,
+		item.StartDate, item.TargetDate, item.Phase, leadSub, leadName); err != nil {
 		return item, err
 	}
 	if err := t.replaceProjectTeams(id, item.TeamIDs, input.TeamIDs); err != nil {
@@ -234,12 +244,13 @@ func (t *Tx) DeleteProject(id string, actor domain.Actor) error {
 	if !domain.Can(actor, domain.DeleteProject, domain.Target{}) {
 		return httpx.Forbidden()
 	}
-	var issues, history bool
+	var issues, history, documents bool
 	err := t.SQL.QueryRowContext(t.Context, `SELECT
 		EXISTS (SELECT 1 FROM tracker_issue WHERE workspace_id=$1 AND project_id=$2 AND deleted_at IS NULL),
 		EXISTS (SELECT 1 FROM tracker_project_update WHERE workspace_id=$1 AND project_id=$2)
-		OR EXISTS (SELECT 1 FROM tracker_milestone WHERE workspace_id=$1 AND project_id=$2)
-		FROM tracker_project WHERE workspace_id=$1 AND id=$2`, t.WorkspaceID, id).Scan(&issues, &history)
+		OR EXISTS (SELECT 1 FROM tracker_milestone WHERE workspace_id=$1 AND project_id=$2),
+		EXISTS (SELECT 1 FROM tracker_project_document WHERE workspace_id=$1 AND project_id=$2)
+		FROM tracker_project WHERE workspace_id=$1 AND id=$2`, t.WorkspaceID, id).Scan(&issues, &history, &documents)
 	if err != nil {
 		return err
 	}
@@ -248,6 +259,9 @@ func (t *Tx) DeleteProject(id string, actor domain.Actor) error {
 	}
 	if history {
 		return httpx.Conflict("Project has reports or milestones; archive it instead")
+	}
+	if documents {
+		return httpx.Conflict("Project has documents; archive it instead")
 	}
 	// Soft-deleted issues must not prevent deletion under the RESTRICT foreign key.
 	// Their historical project activity remains intact.

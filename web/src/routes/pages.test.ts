@@ -1,9 +1,18 @@
 import { describe, expect, test } from 'bun:test'
-import { legacyListTarget, listHref, paths } from './paths'
+import { legacyListTarget, listHref, paths, validatePortfolioSearch } from './paths'
 
 function openRoot(query: string) {
   return legacyListTarget(Object.fromEntries(new URLSearchParams(query)))
 }
+
+test('shared portfolio links preserve search, zoom and focus day without leaking list or panel state', () => {
+  const terms = { q: '計画 & 1+2', phase: 'planned', team: 'none', health: 'at_risk', date: '2028-02-29', scale: 'week' } as const
+  const url = new URL(`${paths.timeline}?${new URLSearchParams({ ...terms, issue: 'APT-10', filter: '{}' })}`, 'https://example.test')
+  expect(validatePortfolioSearch(Object.fromEntries(url.searchParams))).toEqual(terms)
+  for (const date of ['0000-01-01', '2026-13-01', '2026-00-14', '2027-02-29', '2026-04-31', '2026-2', 'bad']) {
+    expect(validatePortfolioSearch({ date, scale: 'unknown', q: '公開' })).toEqual({ q: '公開' })
+  }
+})
 
 describe('the root address', () => {
   test('is the home page when bare, or with parameters no list understands', () => {

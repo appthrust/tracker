@@ -2,6 +2,7 @@
 // create/edit form: phases, health, the portfolio's order and filters, which
 // saved views and teams belong to a project, and what an edit actually changed.
 import type { LabelColor, Progress, Project, ProjectHealth, ProjectPhase, UpdateProjectInput, View } from '../../api/tracker'
+import type { PortfolioSearch } from '../../routes/paths'
 
 export const PROJECT_OUTCOME_MAX_BYTES = 1024
 export const PROJECT_UPDATE_MAX_BYTES = 8192
@@ -13,21 +14,42 @@ export type PhaseFilter = ProjectPhase | 'none' | 'all'
 export const PHASE_FILTERS: readonly PhaseFilter[] = ['all', 'active', 'planned', 'completed', 'none']
 /** `none`: no report yet; `all`: no health filter. */
 export type HealthFilter = ProjectHealth | 'none' | 'all'
+export const HEALTH_FILTERS: readonly HealthFilter[] = ['all', ...PROJECT_HEALTHS, 'none']
 /** `team` is a team id, `none` for projects without teams, or `all`. */
 export type ProjectFilter = { phase: PhaseFilter; team: string; health: HealthFilter; query: string }
 export const NO_PROJECT_FILTER: ProjectFilter = { phase: 'all', team: 'all', health: 'all', query: '' }
 
+/** The filters a portfolio URL carries; a missing or unknown phase or health does not narrow. */
+export function portfolioFilter({ phase, team, health, q }: PortfolioSearch): ProjectFilter {
+  return {
+    phase: PHASE_FILTERS.find((value) => value === phase) ?? 'all',
+    team: team ?? 'all',
+    health: HEALTH_FILTERS.find((value) => value === health) ?? 'all',
+    query: q ?? '',
+  }
+}
+
+/** `search` with some keys changed. Defaults (an `all` choice, empty) are left out, so an unfiltered portfolio has a bare URL. */
+export function changePortfolioSearch(search: PortfolioSearch, patch: PortfolioSearch): PortfolioSearch {
+  const next = { ...search, ...patch }
+  for (const key of ['phase', 'team', 'health'] as const) if (next[key] === 'all') delete next[key]
+  for (const key of Object.keys(next) as (keyof PortfolioSearch)[]) if (!next[key]) delete next[key]
+  return next
+}
+
 /** A project as these pages read it; `progress` null = the server did not report it, which is not the same as no work. */
 export type ProjectSummary = Omit<Project, 'progress'> & { progress: Progress | null }
 
-type DeliveryField = 'outcome' | 'targetDate' | 'phase' | 'progress' | 'lead' | 'teamIds' | 'health' | 'lastUpdateAt'
+type DeliveryField = 'outcome' | 'startDate' | 'targetDate' | 'documentCount' | 'phase' | 'progress' | 'lead' | 'teamIds' | 'health' | 'lastUpdateAt'
 
 /** The one place that accepts projects from a server without the delivery fields (an older release still running during a rollout). */
 export function readProjects(projects: readonly (Omit<Project, DeliveryField> & Partial<Project>)[]): ProjectSummary[] {
   return projects.map((project) => ({
     ...project,
     outcome: project.outcome ?? '',
+    startDate: project.startDate ?? null,
     targetDate: project.targetDate ?? null,
+    documentCount: project.documentCount ?? 0,
     phase: project.phase ?? null,
     progress: project.progress ?? null,
     lead: project.lead ?? null,
@@ -76,8 +98,13 @@ export function isPastTarget(project: ProjectSummary, today: string): boolean {
   return project.targetDate !== null && project.targetDate < today && project.phase !== 'completed' && !project.archived
 }
 
-/** Form values; an empty `targetDate` or `phase` means "not set". */
-export type ProjectDraft = { name: string; outcome: string; description: string; color: LabelColor; targetDate: string; phase: ProjectPhase | ''; leadSub: string | null; teamIds: readonly string[] }
+/** Form values (YYYY-MM-DD, or empty): both dates are set and the wrong way round. The same day is fine. */
+export function startsAfterTarget(startDate: string, targetDate: string): boolean {
+  return startDate !== '' && targetDate !== '' && startDate > targetDate
+}
+
+/** Form values; an empty date or `phase` means "not set". */
+export type ProjectDraft = { name: string; outcome: string; description: string; color: LabelColor; startDate: string; targetDate: string; phase: ProjectPhase | ''; leadSub: string | null; teamIds: readonly string[] }
 
 /** Only the fields the person changed from `original`, the project as the form opened with it. */
 export function projectChanges(original: ProjectSummary, draft: ProjectDraft): UpdateProjectInput {
@@ -87,8 +114,10 @@ export function projectChanges(original: ProjectSummary, draft: ProjectDraft): U
     if (draft[key] !== original[key] && draft[key].trim() !== original[key]) input[key] = draft[key].trim()
   }
   if (draft.color !== original.color) input.color = draft.color
-  const targetDate = draft.targetDate || null
-  if (targetDate !== original.targetDate) input.targetDate = targetDate
+  for (const key of ['startDate', 'targetDate'] as const) {
+    const date = draft[key] || null
+    if (date !== original[key]) input[key] = date
+  }
   const phase = draft.phase || null
   if (phase !== original.phase) input.phase = phase
   if (draft.leadSub !== (original.lead?.sub ?? null)) input.leadSub = draft.leadSub

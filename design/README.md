@@ -209,6 +209,13 @@ not a prerequisite.
   dated deliverables within one project. Use `Shift+M` to assign selected
   issues in the same project. Posting a health update shares the author's
   assessment and keeps earlier reports available in the project history.
+- `/projects/timeline` compares project dates and dated milestones on one
+  calendar. A missing date is not inferred from creation or activity.
+- `/projects/<id>/documents` holds designs, decisions and notes. Share a
+  document URL with someone who has access to this workspace. Changes
+  create revisions: if someone else has saved first, reconcile with their
+  version before saving. Restoring earlier content creates another revision.
+  Archive records instead of deleting their history.
 - `/teams` and `/teams/<id>` show shared queues and self-service membership.
   Members join from a link with their existing workspace access. A team
   assignment does not change the personal assignee, project or access.

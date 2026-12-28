@@ -39,6 +39,10 @@ export const projectMessages = defineDashboardMessages({
   'tracker.project.phaseHint': { defaultMessage: 'Your judgment. It never changes any issue.', translations: { ja: '人が判断して設定します。課題は変わりません。' } },
   'tracker.project.phaseActive': { defaultMessage: 'In progress', translations: { ja: '進行中' } },
   'tracker.project.phaseNone': { defaultMessage: 'No phase', translations: { ja: '段階は未設定' } },
+  'tracker.project.startDate': { defaultMessage: 'Start date', translations: { ja: '開始日' } },
+  'tracker.project.startDateHint': { defaultMessage: 'The day you plan to begin.', translations: { ja: '着手を予定している日です。' } },
+  'tracker.project.startAfterTarget': { defaultMessage: 'Choose a start date on or before the target date.', translations: { ja: '開始日は、目標日と同じ日かそれより前にしてください。' } },
+  'tracker.project.noStart': { defaultMessage: 'No start date', translations: { ja: '開始日は未設定' } },
   'tracker.project.targetDate': { defaultMessage: 'Target date', translations: { ja: '目標日' } },
   'tracker.project.targetDateHint': { defaultMessage: 'The day you plan to finish.', translations: { ja: '完了を予定している日です。' } },
   'tracker.project.targetDateInvalid': { defaultMessage: 'Enter the full date, or clear it.', translations: { ja: '年月日をすべて入力するか、空にしてください。' } },
@@ -132,8 +136,8 @@ export const projectMessages = defineDashboardMessages({
   'tracker.palette.goProject': { defaultMessage: 'Project: {name}', translations: { ja: 'プロジェクト: {name}' } },
 
   'tracker.settings.projectsLead': {
-    defaultMessage: 'Anyone can add and edit projects. Only admins can archive them, or delete ones that have no issues, updates or milestones.',
-    translations: { ja: 'プロジェクトの追加と編集は誰でもできます。アーカイブと、課題・進捗報告・マイルストーンがないプロジェクトの削除は、管理者だけができます。' },
+    defaultMessage: 'Anyone can add and edit projects. Only admins can archive them, or delete ones that have no issues, updates, milestones or documents.',
+    translations: { ja: 'プロジェクトの追加と編集は誰でもできます。アーカイブと、課題・進捗報告・マイルストーン・ドキュメントがないプロジェクトの削除は、管理者だけができます。' },
   },
   'tracker.settings.projectName': { defaultMessage: 'Project name', translations: { ja: 'プロジェクトの名前' } },
   'tracker.settings.projectDescription': { defaultMessage: 'Description of {name}', translations: { ja: '{name} の説明' } },
@@ -151,16 +155,16 @@ export const projectMessages = defineDashboardMessages({
   },
   'tracker.settings.activeProjects': { defaultMessage: 'Active', translations: { ja: '使用中' } },
   'tracker.settings.activeProjectsLead': {
-    defaultMessage: 'A project with issues, updates or milestones can’t be deleted; archive it instead.',
-    translations: { ja: '課題、進捗報告、マイルストーンがあるプロジェクトは削除できません。代わりにアーカイブしてください。' },
+    defaultMessage: 'A project with issues, updates, milestones or documents can’t be deleted; archive it instead.',
+    translations: { ja: '課題、進捗報告、マイルストーン、ドキュメントのどれかがあるプロジェクトは削除できません。代わりにアーカイブしてください。' },
   },
   'tracker.settings.deleteProjectBody': {
-    defaultMessage: 'Only a project without issues, updates or milestones can be deleted. This cannot be undone.',
-    translations: { ja: '削除できるのは、課題・進捗報告・マイルストーンがないプロジェクトだけです。元に戻せません。' },
+    defaultMessage: 'Only a project without issues, updates, milestones or documents can be deleted. This cannot be undone.',
+    translations: { ja: '削除できるのは、課題・進捗報告・マイルストーン・ドキュメントがないプロジェクトだけです。元に戻せません。' },
   },
   'tracker.settings.deleteReportedProject': {
-    defaultMessage: 'This project has updates or milestones, so it can’t be deleted. Archive it to keep its history.',
-    translations: { ja: 'このプロジェクトには進捗報告かマイルストーンがあるため削除できません。履歴を残すには、アーカイブしてください。' },
+    defaultMessage: 'This project has updates, milestones or documents, including archived ones, so it can’t be deleted. Archive it to keep its history.',
+    translations: { ja: 'このプロジェクトには進捗報告・マイルストーン・ドキュメント（アーカイブ済みを含む）のどれかがあるため削除できません。履歴を残すには、アーカイブしてください。' },
   },
   'tracker.settings.deleteProjectTitle': { defaultMessage: 'Delete project “{name}”?', translations: { ja: 'プロジェクト「{name}」を削除しますか？' } },
   'tracker.settings.archivedProjectsLead': {

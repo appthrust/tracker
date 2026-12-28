@@ -256,8 +256,9 @@ Under `/projects/{id}/documents`:
 Every edit records an immutable revision and authenticated editor. Revision
 summaries preserve the original author and creation time; update fields,
 content, and archive state describe that particular revision. A missing
-or foreign project/document/revision returns 404. Malformed fields, dates
-or revision numbers return 400. Normal POST idempotency applies.
+or foreign project/document/revision returns 404. Revision numbers and
+`before` are positive decimal integers up to 9007199254740991. Malformed
+fields, dates or revision numbers return 400. Normal POST idempotency applies.
 
 ### Project coordination
 

@@ -5,7 +5,7 @@ import { cn, HrefLink } from '../../ui'
 import { ProjectSwatch } from '../issues/projects'
 import { useReference } from '../issues/use-reference'
 
-type Destination = 'overview' | 'epics' | 'stories' | 'issues' | 'board' | 'view'
+type Destination = 'overview' | 'documents' | 'epics' | 'stories' | 'issues' | 'board' | 'view'
 
 /** A project is a scope, not a second list implementation. Each tab is a shareable Tracker URL. */
 export function ProjectTabs({ projectId, current, team, milestone }: { projectId: string; current: Destination; team?: string[]; milestone?: string[] }) {
@@ -14,6 +14,7 @@ export function ProjectTabs({ projectId, current, team, milestone }: { projectId
   if (!project) return null
   const links = [
     ['overview', t('tracker.projectNav.overview'), paths.project(projectId)],
+    ['documents', t('tracker.nav.documents'), paths.documents(projectId)],
     ['epics', t('tracker.nav.epics'), listHref(paths.epics, { project: projectId })],
     ['stories', t('tracker.hierarchy.stories'), listHref(paths.issues, { project: projectId, filter: { type: ['story'], team, milestone } })],
     ['issues', t('tracker.hierarchy.workItems'), listHref(paths.issues, { project: projectId, filter: { type: [...WORK_ITEM_TYPES], team, milestone }, sort: 'priority' })],

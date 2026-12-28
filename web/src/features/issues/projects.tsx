@@ -14,7 +14,7 @@ import { useText, type Translate } from '../../i18n'
 import { PROJECT_DESCRIPTION_MAX_BYTES, PROJECT_NAME_MAX } from '../../model/issues'
 import { ActionError, Button, cn, Dialog, errorDetail, errorMessageId, Field, Picker, SelectInput, showToast, TextArea, TextInput, type PickerOption } from '../../ui'
 import { LeadField, ProjectTeamsField } from '../projects/ownership'
-import { PROJECT_OUTCOME_MAX_BYTES, PROJECT_PHASES, projectChanges, type ProjectSummary } from '../projects/project-rules'
+import { PROJECT_OUTCOME_MAX_BYTES, PROJECT_PHASES, projectChanges, startsAfterTarget, type ProjectSummary } from '../projects/project-rules'
 import { useReference } from './use-reference'
 import { COLOR_DOT, ColorSelect, LABEL_COLORS } from './visuals'
 
@@ -253,6 +253,8 @@ function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSu
   const [name, setName] = useState(original?.name ?? '')
   const [outcome, setOutcome] = useState(original?.outcome ?? '')
   const [phase, setPhase] = useState<ProjectPhase | ''>(original?.phase ?? '')
+  const [startDate, setStartDate] = useState(original?.startDate ?? '')
+  const [startDateInvalid, setStartDateInvalid] = useState(false)
   const [targetDate, setTargetDate] = useState(original?.targetDate ?? '')
   const [targetDateInvalid, setTargetDateInvalid] = useState(false)
   const [lead, setLead] = useState<Person | null>(original?.lead ?? null)
@@ -260,6 +262,7 @@ function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSu
   const [description, setDescription] = useState(original?.description ?? '')
   const [color, setColor] = useState<LabelColor>(() => original?.color ?? nextProjectColor(projects))
   const [submitted, setSubmitted] = useState(false)
+  const startDateInput = useRef<HTMLInputElement>(null)
   const targetDateInput = useRef<HTMLInputElement>(null)
   const id = project ? 'edit-project' : 'new-project'
   const trimmed = name.trim()
@@ -270,17 +273,21 @@ function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSu
   }
   const outcomeError = sizeError(outcome, PROJECT_OUTCOME_MAX_BYTES)
   const descriptionError = sizeError(description, PROJECT_DESCRIPTION_MAX_BYTES)
+  const datesReversed = startsAfterTarget(startDate, targetDate)
   const submit = (event: FormEvent) => {
     event.preventDefault()
     // The dialog can sit inside another form (the new-issue dialog); its submit must stay here.
     event.stopPropagation()
     setSubmitted(true)
     // A half-typed date reads as an empty value; saving it would silently clear the date.
-    const dateInvalid = Boolean(targetDateInput.current?.validity.badInput) || (targetDate !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(targetDate))
-    setTargetDateInvalid(dateInvalid)
-    if (nameError || outcomeError || descriptionError || dateInvalid || mutation.isPending) return
+    const incomplete = (input: HTMLInputElement | null, value: string) => Boolean(input?.validity.badInput) || (value !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    const startInvalid = incomplete(startDateInput.current, startDate)
+    const targetInvalid = incomplete(targetDateInput.current, targetDate)
+    setStartDateInvalid(startInvalid)
+    setTargetDateInvalid(targetInvalid)
+    if (nameError || outcomeError || descriptionError || startInvalid || targetInvalid || datesReversed || mutation.isPending) return
     if (original) {
-      const input = projectChanges(original, { name, outcome, description, color, targetDate, phase, leadSub: lead?.sub ?? null, teamIds })
+      const input = projectChanges(original, { name, outcome, description, color, startDate, targetDate, phase, leadSub: lead?.sub ?? null, teamIds })
       if (Object.keys(input).length === 0) return onOpenChange(false)
       update.mutate({ id: original.id, input }, { onSuccess: () => onOpenChange(false) })
       return
@@ -291,6 +298,7 @@ function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSu
         color,
         description: description.trim() || undefined,
         outcome: outcome.trim() || undefined,
+        startDate: startDate || undefined,
         targetDate: targetDate || undefined,
         phase: phase || undefined,
         leadSub: lead?.sub,
@@ -329,7 +337,7 @@ function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSu
           />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field id={`${id}-phase`} label={t('tracker.project.phase')} hint={t('tracker.project.phaseHint')}>
+          <Field id={`${id}-phase`} label={t('tracker.project.phase')} hint={t('tracker.project.phaseHint')} className="sm:col-span-2">
             <SelectInput id={`${id}-phase`} value={phase} onChange={(event) => setPhase(event.target.value as ProjectPhase | '')}>
               <option value="">{t(PHASE_TEXT.none)}</option>
               {PROJECT_PHASES.map((value) => (
@@ -338,6 +346,26 @@ function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSu
                 </option>
               ))}
             </SelectInput>
+          </Field>
+          <Field
+            id={`${id}-start-date`}
+            label={t('tracker.project.startDate')}
+            hint={t('tracker.project.startDateHint')}
+            error={startDateInvalid ? t('tracker.project.targetDateInvalid') : submitted && datesReversed ? t('tracker.project.startAfterTarget') : undefined}
+          >
+            <TextInput
+              ref={startDateInput}
+              id={`${id}-start-date`}
+              type="date"
+              min="0001-01-01"
+              max="9999-12-31"
+              value={startDate}
+              invalid={startDateInvalid || (submitted && datesReversed)}
+              onChange={(event) => {
+                setStartDate(event.target.value)
+                setStartDateInvalid(false)
+              }}
+            />
           </Field>
           <Field id={`${id}-target-date`} label={t('tracker.project.targetDate')} hint={t('tracker.project.targetDateHint')} error={targetDateInvalid ? t('tracker.project.targetDateInvalid') : undefined}>
             <TextInput

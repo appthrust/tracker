@@ -8,6 +8,8 @@ export const commonMessages = defineDashboardMessages({
   'tracker.nav.label': { defaultMessage: 'Tracker navigation', translations: { ja: '課題のメニュー' } },
   'tracker.nav.menu': { defaultMessage: 'Menu', translations: { ja: 'メニュー' } },
   'tracker.nav.home': { defaultMessage: 'Home', translations: { ja: 'ホーム' } },
+  'tracker.nav.projectTimeline': { defaultMessage: 'Timeline', translations: { ja: 'タイムライン' } },
+  'tracker.nav.documents': { defaultMessage: 'Documents', translations: { ja: 'ドキュメント' } },
   'tracker.team.label': { defaultMessage: 'Team', translations: { ja: 'チーム' } },
   'tracker.team.plural': { defaultMessage: 'Teams', translations: { ja: 'チーム一覧' } },
   'tracker.team.none': { defaultMessage: 'No team', translations: { ja: 'チームなし' } },

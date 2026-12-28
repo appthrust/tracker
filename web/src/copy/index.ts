@@ -5,6 +5,7 @@
 import type { DashboardMessageCatalog } from '@appthrust/platform-dashboard-i18n'
 import { agentMessages } from './agents'
 import { commonMessages } from './common'
+import { documentMessages } from './documents'
 import { epicMessages } from './epics'
 import { issueMessages } from './issues'
 import { milestoneMessages } from './milestones'
@@ -13,8 +14,12 @@ import { reportMessages } from './report'
 import { settingsMessages } from './settings'
 import { sprintMessages } from './sprints'
 import { teamMessages } from './teams'
+import { timelineMessages } from './timeline'
 
-export const catalogs: readonly DashboardMessageCatalog[] = [commonMessages, issueMessages, epicMessages, projectMessages, reportMessages, settingsMessages, sprintMessages, agentMessages, teamMessages, milestoneMessages]
+export const catalogs: readonly DashboardMessageCatalog[] = [
+  commonMessages, issueMessages, epicMessages, projectMessages, reportMessages, settingsMessages,
+  sprintMessages, agentMessages, teamMessages, milestoneMessages, timelineMessages, documentMessages,
+]
 
 export type MessageId =
   | keyof typeof commonMessages
@@ -27,3 +32,5 @@ export type MessageId =
   | keyof typeof agentMessages
   | keyof typeof teamMessages
   | keyof typeof milestoneMessages
+  | keyof typeof timelineMessages
+  | keyof typeof documentMessages

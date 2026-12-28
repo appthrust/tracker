@@ -425,7 +425,8 @@ describe('tracker mock: projects', () => {
     }
     const closed = new Set((await statuses()).filter((status) => status.category === 'completed' || status.category === 'canceled').map((status) => status.id))
     for (const project of items) {
-      expect(project).toMatchObject({ lead: null, teamIds: [], health: null, lastUpdateAt: null })
+      expect(project).toMatchObject({ lead: null, teamIds: [], health: null, lastUpdateAt: null, startDate: null, documentCount: 0 })
+      expect(await api.projects.documents(project.id)).toEqual([])
       expect(await api.projects.milestones(project.id)).toEqual([])
       expect(await api.projects.updates(project.id)).toEqual({ items: [], nextCursor: null })
       expect(project.openIssueCount, project.name).toBe(all.filter((issue) => issue.projectId === project.id && !closed.has(issue.statusId)).length)
@@ -531,7 +532,181 @@ describe('tracker mock: projects', () => {
   test('a workspace without projects (reset with projects: none) has no project on any issue', async () => {
     await call('POST', '/__mock/reset', { projects: 'none' })
     expect(await projects('?includeArchived=true')).toEqual([])
+    expect(await api.projects.timeline()).toEqual([])
     expect((await list()).items.every((issue) => issue.projectId === null)).toBe(true)
+  })
+})
+
+describe('tracker mock: project timeline', () => {
+  test('checks both dates together on every edit, distinguishing omitted fields from explicit clears', async () => {
+    const startDate = '2028-02-29'
+    const targetDate = '2028-03-10'
+    for (const bad of ['0000-01-01', '10000-01-01', '2027-02-29', '2028-2-29', '2028-02-29T00:00:00Z', 1]) {
+      expect(await call('POST', '/projects', { name: 'Schedule', startDate: bad })).toMatchObject({ status: 400, body: { error: 'invalid' } })
+    }
+    expect((await call('POST', '/projects', { name: 'Schedule', startDate: targetDate, targetDate: startDate })).status).toBe(400)
+    const project = await api.projects.create({ name: 'Schedule', startDate, targetDate })
+    expect(project).toMatchObject({ startDate, targetDate, documentCount: 0 })
+    const { id } = project
+    for (const bad of [{ startDate: '2028-03-11' }, { targetDate: '2028-02-28' }, { startDate: '' }, { documentCount: 1 }]) {
+      expect((await call('PATCH', `/projects/${id}`, { phase: 'completed', ...bad })).status).toBe(400)
+    }
+    expect(await api.projects.get(id)).toEqual(project)
+    expect(await api.projects.update(id, { targetDate: startDate })).toMatchObject({ startDate, targetDate: startDate })
+    expect(await api.projects.update(id, { startDate: null, targetDate: '0001-01-01' })).toMatchObject({ startDate: null, targetDate: '0001-01-01' })
+    expect(await api.projects.update(id, { startDate: '9999-12-31', targetDate: null })).toMatchObject({ startDate: '9999-12-31', targetDate: null })
+    await api.projects.update(id, { startDate, targetDate })
+    expect(await projectNamed('Schedule')).toMatchObject({ startDate, targetDate })
+  })
+
+  test('returns only dated milestone markers across projects, including archived projects, in date and ID order', async () => {
+    const a = await projectNamed('Dashboard')
+    const b = await projectNamed('Platform API')
+    const targetDate = '2028-04-01'
+    const last = await api.projects.createMilestone(a.id, { name: 'Last', targetDate: '2028-05-01', description: 'Not a marker field' })
+    const z = await api.projects.createMilestone(b.id, { name: 'Zulu', targetDate })
+    const first = await api.projects.createMilestone(a.id, { name: 'Alpha', targetDate })
+    const undated = await api.projects.createMilestone(b.id, { name: 'Unscheduled' })
+    await api.projects.update(b.id, { archived: true })
+    expect((await api.projects.list()).map((project) => project.id)).not.toContain(b.id)
+    expect((await api.projects.list({ includeArchived: true })).map((project) => project.id)).toContain(b.id)
+    expect((await call('GET', '/projects?includeArchived=1')).status).toBe(400)
+    const markers = await api.projects.timeline()
+    expect(markers).toEqual([
+      ...[z, first].map(({ id, projectId, name }) => ({ id, projectId, name, targetDate })).sort((x, y) => x.id.localeCompare(y.id)),
+      { id: last.id, projectId: a.id, name: 'Last', targetDate: '2028-05-01' },
+    ])
+    await api.projects.updateMilestone(a.id, first.id, { targetDate: null })
+    await api.projects.updateMilestone(a.id, last.id, { targetDate: '0001-01-01' })
+    expect((await api.projects.timeline()).map((item) => item.id)).toEqual([last.id, z.id])
+    expect((await api.projects.milestones(b.id)).map((item) => item.id)).toContain(undated.id)
+  })
+})
+
+describe('tracker mock: project documents', () => {
+  const draft = { title: '  Release plan  ', kind: 'design' as const, body: '  # Launch\n\n- 試験\n' }
+
+  test('creates once per request, scopes documents and replay to their project, and keeps bodies out of summaries', async () => {
+    const project = await api.projects.create({ name: 'Launch' })
+    const other = await projectNamed('Dashboard')
+    const path = `/projects/${project.id}/documents`
+    const foreign = `/projects/${other.id}/documents`
+    const key = { 'Idempotency-Key': 'launch-plan' }
+    const [created, replay] = await Promise.all([call('POST', path, draft, key), call('POST', path, draft, key)])
+    expect(created).toMatchObject({ status: 201, body: { title: 'Release plan', projectId: project.id, revision: 1, archived: false } })
+    expect(replay.body).toEqual(created.body)
+    expect(await call('POST', foreign, draft, key)).toMatchObject({ status: 409, body: { error: 'conflict' } })
+    const doc = await api.projects.document(project.id, created.body.id)
+    expect(doc).toEqual(created.body)
+    expect(doc.body).toBe(draft.body)
+    expect(doc.author).toEqual({ sub: MOCK_PEOPLE.alex.sub, name: MOCK_PEOPLE.alex.name, kind: 'person' })
+    expect(doc.editor).toEqual(doc.author)
+    expect(doc.createdAt).toBe(doc.updatedAt)
+    const { body: _body, ...summary } = doc
+    expect(await api.projects.documents(project.id)).toEqual([summary])
+    expect(await api.projects.get(project.id)).toEqual({ ...project, documentCount: 1 })
+    expect(await api.projects.documents(other.id)).toEqual([])
+    for (const suffix of ['', '/revisions', '/revisions/1']) {
+      expect((await call('GET', `${foreign}/${doc.id}${suffix}`)).status).toBe(404)
+    }
+    expect((await call('PATCH', `${foreign}/${doc.id}`, { expectedRevision: 1, title: 'Moved' })).status).toBe(404)
+    expect((await call('GET', '/projects/missing/documents')).status).toBe(404)
+    expect((await call('POST', '/projects/missing/documents', draft)).status).toBe(404)
+    expect((await call('DELETE', `${path}/${doc.id}`)).status).toBe(404)
+    expect(await api.projects.document(project.id, doc.id)).toEqual(doc)
+  })
+
+  test('checks write shapes, title characters, Markdown bytes and revision numbers without changing content', async () => {
+    const { id } = await projectNamed('Dashboard')
+    const path = `/projects/${id}/documents`
+    const malformed = Buffer.concat([Buffer.from('{"title":"A","kind":"note","body":"'), Buffer.from([0xff]), Buffer.from('"}')])
+    expect((await mockFetch(`${BASE}${path}`, { method: 'POST', body: malformed, headers: { 'Content-Type': 'application/json' } })).status).toBe(400)
+    for (const bad of [{ title: '  ' }, { title: 'x\0' }, { title: '𠮷'.repeat(161) }, { kind: undefined }, { kind: 'issue' }, { body: ' \n ' }, { body: 'a\0b' }, { body: '\ud800' }, { body: 'あ'.repeat(21846) }, { author: MOCK_PEOPLE.sam }, { archived: false }]) {
+      expect((await call('POST', path, { ...draft, ...bad })).status).toBe(400)
+    }
+    const doc = await api.projects.createDocument(id, { ...draft, title: '𠮷'.repeat(160), body: 'あ'.repeat(21845) + 'a' })
+    const item = `${path}/${doc.id}`
+    for (const expectedRevision of [undefined, null, '1', 0, -1, 1.1, Number.MAX_SAFE_INTEGER + 1]) {
+      expect((await call('PATCH', item, { expectedRevision, title: 'Not saved' })).status).toBe(400)
+    }
+    for (const bad of [{}, { body: null }, { title: '' }, { kind: 'task' }, { archived: 'true' }, { revision: 2 }, { editor: MOCK_PEOPLE.jordan }, { projectId: id }]) {
+      expect((await call('PATCH', item, { expectedRevision: 1, ...bad })).status).toBe(400)
+    }
+    for (const value of ['0', '01', '-1', '1.1', '1e1', '9007199254740992']) {
+      expect((await call('GET', `${item}/revisions/${value}`)).status).toBe(400)
+      expect((await call('GET', `${item}/revisions?before=${value}`)).status).toBe(400)
+    }
+    expect((await call('GET', `${item}/revisions?before=`)).status).toBe(400)
+    expect((await call('GET', `${item}/revisions?before=1&before=2`)).status).toBe(400)
+    expect((await call('GET', `${item}/revisions/2`)).status).toBe(404)
+    expect(await api.projects.document(id, doc.id)).toEqual(doc)
+    expect((await api.projects.get(id)).documentCount).toBe(1)
+  })
+
+  test('concurrent edits have one winner, no-ops preserve attribution, and restoring old content appends a revision', async () => {
+    const { id } = await projectNamed('Dashboard')
+    const first = await api.projects.createDocument(id, draft)
+    const another = await api.projects.createDocument(id, { ...draft, title: 'Next steps' })
+    const path = `/projects/${id}/documents/${first.id}`
+    await as('dev-sam', 'Viewer')
+    const edits = await Promise.all(['A', 'B'].map((body) => call('PATCH', path, { expectedRevision: 1, body, title: 'Decision', kind: 'decision' })))
+    expect(edits.map((edit) => edit.status).sort()).toEqual([200, 409])
+    expect(edits.find((edit) => edit.status === 409)?.body).toMatchObject({ error: 'conflict' })
+    const current = await api.projects.document(id, first.id)
+    expect(current).toEqual(edits.find((edit) => edit.status === 200)?.body)
+    expect(current).toMatchObject({ revision: 2, createdAt: first.createdAt, author: first.author, editor: { ...MOCK_PEOPLE.sam, kind: 'person' } })
+    expect((await api.projects.documents(id)).map((item) => item.id)).toEqual([first.id, another.id])
+    expect((await projectNamed('Dashboard')).documentCount).toBe(2)
+    await as('dev-jordan')
+    expect(await api.projects.updateDocument(id, first.id, { expectedRevision: 2, title: ' Decision ' })).toEqual(current)
+    expect((await call('PATCH', path, { expectedRevision: 1, body: current.body })).status).toBe(409)
+    const old = await api.projects.revision(id, first.id, 1)
+    expect(old).toEqual(first)
+    const restored = await api.projects.updateDocument(id, first.id, { expectedRevision: 2, title: old.title, kind: old.kind, body: old.body })
+    expect(restored).toEqual({ ...first, revision: 3, updatedAt: restored.updatedAt, editor: { ...MOCK_PEOPLE.jordan, kind: 'person' } })
+    expect(await api.projects.revision(id, first.id, 2)).toEqual(current)
+    expect(await api.projects.revisions(id, first.id)).toEqual({
+      items: [restored, current, first].map(({ body: _body, ...summary }) => summary), nextBefore: null,
+    })
+  })
+
+  test('archive allows only guarded restore, preserves authenticated editors and prevents project deletion', async () => {
+    const { id } = await api.projects.create({ name: 'Archive' })
+    const path = `/projects/${id}/documents`
+    expect((await agentCall('astra', 'POST', path, draft, { 'X-Mock-Scopes': 'tracker:read' })).status).toBe(403)
+    const doc = await api.projects.createDocument(id, draft)
+    const item = `${path}/${doc.id}`
+    const archive = await agentCall('astra', 'PATCH', item, { expectedRevision: 1, archived: true })
+    expect(archive).toMatchObject({ status: 200, body: { revision: 2, archived: true, author: doc.author, editor: { kind: 'agent', agent: { handle: 'astra', owner: { sub: 'dev-sam' } } } } })
+    await api.agents.update(archive.body.editor.agent.id, { name: 'Renamed agent', ownerSub: 'dev-jordan' })
+    for (const change of [{ title: 'New' }, { archived: true }, { archived: false, body: doc.body }]) {
+      expect((await call('PATCH', item, { expectedRevision: 2, ...change })).status).toBe(409)
+    }
+    expect((await api.projects.get(id)).documentCount).toBe(1)
+    expect((await call('DELETE', `/projects/${id}`)).status).toBe(409)
+    await api.projects.update(id, { archived: true })
+    expect((await call('POST', path, draft)).status).toBe(409)
+    expect((await call('PATCH', item, { expectedRevision: 2, archived: false })).status).toBe(409)
+    expect(await api.projects.document(id, doc.id)).toEqual(archive.body)
+    expect(await api.projects.documents(id)).toMatchObject([{ id: doc.id, archived: true, revision: 2 }])
+    expect(await api.projects.revision(id, doc.id, 1)).toEqual(doc)
+    await api.projects.update(id, { archived: false })
+    expect(await api.projects.updateDocument(id, doc.id, { expectedRevision: 2, archived: false })).toMatchObject({ revision: 3, archived: false, body: doc.body })
+    expect(await api.projects.revision(id, doc.id, 2)).toEqual(archive.body)
+  })
+
+  test('revision pages are exclusive and stable across a new edit between pages', async () => {
+    const { id } = await projectNamed('Dashboard')
+    const doc = await api.projects.createDocument(id, draft)
+    for (let n = 1; n < 22; n++) await api.projects.updateDocument(id, doc.id, { expectedRevision: n, body: `Draft ${n + 1}` })
+    const page = await api.projects.revisions(id, doc.id)
+    expect(page.items.map((item) => item.revision)).toEqual(Array.from({ length: 20 }, (_, i) => 22 - i))
+    expect(page.nextBefore).toBe(3)
+    await api.projects.updateDocument(id, doc.id, { expectedRevision: 22, body: 'Fresh edit' })
+    const last = await api.projects.revisions(id, doc.id, page.nextBefore)
+    expect(last.items.map((item) => item.revision)).toEqual([2, 1])
+    expect(last.nextBefore).toBeNull()
+    expect(await api.projects.revisions(id, doc.id, 1)).toEqual({ items: [], nextBefore: null })
   })
 })
 

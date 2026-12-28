@@ -49,6 +49,7 @@ import type {
   Attachment,
   Burndown,
   Comment,
+  DocumentRevisionPage,
   EventType,
   Filter,
   GroupBy,
@@ -66,6 +67,8 @@ import type {
   Priority,
   Progress,
   Project,
+  ProjectDocument,
+  ProjectDocumentSummary,
   ProjectPhase,
   ProjectUpdate,
   ProjectUpdatePage,
@@ -85,6 +88,7 @@ import type {
   StatusCategory,
   Tally,
   TimelineItem,
+  TimelineMarker,
   TrackerEvent,
   TrackerRequest,
   Unit,
@@ -290,15 +294,17 @@ type StoredRequest = {
   answerAcked: boolean
 }
 type StoredMention = { commentId: string; issueId: string; targetSub: string; acked: boolean }
-type StoredIdempotency = { body: string; status: number; response: string; at: number }
+type StoredIdempotency = { fingerprint: string; response: Promise<Response | undefined>; at: number }
 /** Who a request acts as: the signed-in person, or an agent's Access Key assertion with its scopes. */
 type Caller = { actor: Actor; role: Role; agent: StoredAgent | null; scopes: readonly string[] }
 type StoredAttachment = Attachment & { bytes: Uint8Array<ArrayBuffer>; deleted: boolean }
 type StoredMilestone = Omit<Milestone, 'issueCount' | 'progress'>
-type StoredProject = Omit<Project, 'archived' | 'issueCount' | 'openIssueCount' | 'progress' | 'health' | 'lastUpdateAt'> & {
+type StoredProject = Omit<Project, 'archived' | 'issueCount' | 'openIssueCount' | 'progress' | 'health' | 'lastUpdateAt' | 'documentCount'> & {
   archivedAt: string | null
   milestones: StoredMilestone[]
   updates: ProjectUpdate[]
+  /** One entry per document, including archived ones. Revision n is at index n − 1. */
+  documents: Map<string, Readonly<ProjectDocument>[]>
 }
 type StoredTeam = Omit<Team, 'joined' | 'memberCount' | 'openIssueCount'> & { members: Map<string, Person> }
 type Block = { blockerId: string; blockedId: string }
@@ -453,8 +459,8 @@ function seedTracker({ withProjects = process.env.MOCK_PROJECTS !== 'none' }: { 
   const labels: (Label & { createdAt: string })[] = LABEL_SEED.map(([name, color]) => ({ id: ulid(T0, seq++), name, color, createdAt: at(0) }))
   const projects: StoredProject[] = withProjects
     ? PROJECT_SEED.map(([name, color]) => ({
-        id: ulid(T0, seq++), name, description: '', outcome: '', targetDate: null, phase: null, color,
-        lead: null, teamIds: [], milestones: [], updates: [], archivedAt: null, createdAt: at(0), updatedAt: at(0),
+        id: ulid(T0, seq++), name, description: '', outcome: '', startDate: null, targetDate: null, phase: null, color,
+        lead: null, teamIds: [], milestones: [], updates: [], documents: new Map(), archivedAt: null, createdAt: at(0), updatedAt: at(0),
       }))
     : []
   const people = [MOCK_PEOPLE.alex, MOCK_PEOPLE.sam, MOCK_PEOPLE.jordan].map(personActor)
@@ -817,10 +823,14 @@ const conflict = (message: string) => fail(409, 'conflict', message)
 const invalid = (path: string, message: string) => fail(400, 'invalid', message, [{ path, message }])
 const noContent = () => new Response(null, { status: 204 })
 
+function isObjectBody(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
 async function body(request: Request): Promise<Record<string, unknown> | undefined> {
   try {
     const parsed: unknown = await request.json()
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined
+    return isObjectBody(parsed) ? parsed : undefined
   } catch {
     return undefined
   }
@@ -1147,7 +1157,9 @@ function projectView(project: StoredProject): Project {
     name: project.name,
     description: project.description,
     outcome: project.outcome,
+    startDate: project.startDate,
     targetDate: project.targetDate,
+    documentCount: project.documents.size,
     phase: project.phase,
     lead: project.lead,
     teamIds: project.teamIds,
@@ -1160,6 +1172,16 @@ function projectView(project: StoredProject): Project {
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
   }
+}
+
+function timelineMarkers(): TimelineMarker[] {
+  const items: TimelineMarker[] = []
+  for (const project of state.projects) {
+    for (const { id, projectId, name, targetDate } of project.milestones) {
+      if (targetDate !== null) items.push({ id, projectId, name, targetDate })
+    }
+  }
+  return items.sort((a, b) => a.targetDate.localeCompare(b.targetDate) || a.id.localeCompare(b.id))
 }
 
 function milestoneViews(project: StoredProject): Milestone[] {
@@ -1254,16 +1276,28 @@ function deliveryInputProblem(input: Record<string, unknown>, creating: boolean,
   }
   if ('description' in input && (typeof input.description !== 'string' || input.description.includes('\0') || bytes(input.description) > PROJECT_DESCRIPTION_MAX_BYTES))
     return { path: 'description', message: `description must be at most ${PROJECT_DESCRIPTION_MAX_BYTES} bytes` }
-  if (input.targetDate != null) {
-    // ISO parsing, unlike Date.UTC(year, ...), preserves years 0001–0099.
-    const date = input.targetDate
-    const time = typeof date === 'string' && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date) : NaN
-    if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== date) return { path: 'targetDate', message: 'Expected a calendar date' }
-  }
+}
+
+function validDeliveryDate(date: unknown): date is string {
+  // ISO parsing, unlike Date.UTC(year, ...), preserves years 0001–0099.
+  if (typeof date !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date)) return false
+  const time = Date.parse(date)
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date
+}
+
+function projectDates(input: Record<string, unknown>, current?: StoredProject): Pick<Project, 'startDate' | 'targetDate'> | Response {
+  const startDate = 'startDate' in input ? input.startDate : current?.startDate ?? null
+  const targetDate = 'targetDate' in input ? input.targetDate : current?.targetDate ?? null
+  if ((startDate !== null && typeof startDate !== 'string') || (targetDate !== null && typeof targetDate !== 'string'))
+    return fail(400, 'invalid', 'Request body contains invalid or unknown fields')
+  if (startDate !== null && !validDeliveryDate(startDate)) return fail(400, 'invalid', 'Project start date must be YYYY-MM-DD with a year from 0001 to 9999')
+  if (targetDate !== null && !validDeliveryDate(targetDate)) return fail(400, 'invalid', 'Project target date must be YYYY-MM-DD with a year from 0001 to 9999')
+  if (startDate !== null && targetDate !== null && startDate > targetDate) return fail(400, 'invalid', 'Project start date must be on or before the target date')
+  return { startDate, targetDate }
 }
 
 function projectInputProblem(input: Record<string, unknown>, current?: StoredProject): Problem | undefined {
-  const known = ['name', 'description', 'color', 'phase', 'outcome', 'targetDate', 'leadSub', 'teamIds']
+  const known = ['name', 'description', 'color', 'phase', 'outcome', 'startDate', 'targetDate', 'leadSub', 'teamIds']
   if (current) known.push('archived')
   const unknownKey = Object.keys(input).find((key) => !known.includes(key))
   if (unknownKey !== undefined) return { path: unknownKey, message: `unknown field ${unknownKey}` }
@@ -1364,6 +1398,102 @@ function isProblem(value: unknown): value is Problem {
 
 // --- handlers ---------------------------------------------------------------
 
+function documentSummary({ body: _body, ...summary }: ProjectDocument): ProjectDocumentSummary {
+  return summary
+}
+
+function projectDocuments(project: StoredProject): Response {
+  const items: ProjectDocumentSummary[] = []
+  for (const history of project.documents.values()) items.push(documentSummary(history.at(-1)!))
+  items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
+  return json({ items })
+}
+
+function documentRevisions(history: readonly ProjectDocument[] | undefined, params: URLSearchParams, revision?: string): Response {
+  const raw = revision ?? params.get('before')
+  const number = Number(raw)
+  if (revision === undefined && raw !== null && params.getAll('before').length > 1) return fail(400, 'invalid', 'before must be a positive integer')
+  if (raw !== null && (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(number))) {
+    const field = revision === undefined ? 'before' : 'revision'
+    return invalid(field, `${field} must be a positive integer`)
+  }
+  if (!history) return notFound()
+  if (revision !== undefined) {
+    const item = history[number - 1]
+    return item ? json(item) : notFound()
+  }
+  const end = raw === null ? history.length : Math.min(history.length, number - 1)
+  const start = Math.max(0, end - 20)
+  const items: ProjectDocumentSummary[] = []
+  for (let i = end - 1; i >= start; i--) items.push(documentSummary(history[i]!))
+  return json({ items, nextBefore: start > 0 ? start + 1 : null } satisfies DocumentRevisionPage)
+}
+
+// Request.json() replaces malformed UTF-8. Never persist that replacement in an immutable revision.
+const documentDecoder = new TextDecoder('utf-8', { fatal: true })
+
+async function writeProjectDocument(projectId: string, documentId: string | undefined, request: Request): Promise<Response> {
+  if (request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json')
+    return fail(400, 'invalid', 'Content-Type must be application/json')
+  const data = await request.arrayBuffer()
+  if (data.byteLength > 256 << 10) return fail(400, 'invalid', 'Request body exceeds the size limit')
+  let input: unknown
+  try {
+    input = JSON.parse(documentDecoder.decode(data))
+  } catch {
+    return fail(400, 'invalid', 'Request body contains invalid or unknown fields')
+  }
+  if (!isObjectBody(input)) return fail(400, 'invalid', 'Request body must be a JSON object')
+  const fields = Object.keys(input)
+  for (const field of fields) {
+    const type = field === 'title' || field === 'kind' || field === 'body' ? 'string'
+      : documentId && field === 'archived' ? 'boolean'
+      : documentId && field === 'expectedRevision' ? 'number' : undefined
+    const value = input[field]
+    if (!type || (value !== null && typeof value !== type) || (typeof value === 'number' && !Number.isInteger(value)) || (typeof value === 'string' && /\p{Surrogate}/u.test(value)))
+      return fail(400, 'invalid', 'Request body contains invalid or unknown fields')
+    if (value === null) return fail(400, 'invalid', `${field} cannot be null`)
+  }
+  if (documentId) {
+    if (typeof input.expectedRevision !== 'number' || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1)
+      return invalid('expectedRevision', 'expectedRevision must be a positive integer')
+    if (fields.length === 1) return fail(400, 'invalid', 'Specify at least one document field')
+  }
+
+  // Lookup, guard and append after reading the request body, without an await between them.
+  const project = state.projects.find((item) => item.id === projectId)
+  if (!project) return notFound()
+  const history = documentId ? project.documents.get(documentId) : undefined
+  if (documentId && !history) return notFound()
+  if (project.archivedAt !== null) return conflict('Cannot change documents on an archived project')
+  const current = history?.at(-1)
+  if (current && input.expectedRevision !== current.revision) return conflict('Document has changed; reload before editing')
+  if (current?.archived && (input.archived !== false || fields.length !== 2)) return conflict('Archived documents can only be restored')
+
+  const title = typeof input.title === 'string' ? input.title.trim() : current?.title
+  const kind = input.kind ?? current?.kind
+  const body = input.body ?? current?.body
+  const archived = input.archived === true
+  if (!title || title.includes('\0') || Array.from(title).length > 160) return invalid('title', 'Document title must contain 1 to 160 characters')
+  if (kind !== 'design' && kind !== 'decision' && kind !== 'note') return invalid('kind', 'Kind must be design, decision, or note')
+  if (typeof body !== 'string' || ('body' in input && (!body.trim() || body.includes('\0') || bytes(body) > 65536)))
+    return invalid('body', 'Document body must be nonblank UTF-8 text without NUL and at most 65536 bytes')
+  if (current && current.title === title && current.kind === kind && current.body === body && current.archived === archived) return json(current)
+
+  const updatedAt = now()
+  // Snapshot authenticated identity and agent ownership, not Directory contact details.
+  const { sub, name, kind: actorKind, agent } = who().actor
+  const editor: Actor = { sub, name, kind: actorKind }
+  if (agent) editor.agent = { ...agent, owner: personActor({ sub: agent.owner.sub, name: agent.owner.name }) }
+  const item: ProjectDocument = {
+    id: current?.id ?? nextId(), projectId, title, kind, body, archived, revision: (current?.revision ?? 0) + 1,
+    createdAt: current?.createdAt ?? updatedAt, updatedAt, author: current?.author ?? editor, editor,
+  }
+  if (history) history.push(item)
+  else project.documents.set(item.id, [item])
+  return json(item, current ? 200 : 201)
+}
+
 function projectUpdatesPage(project: StoredProject, params: URLSearchParams): Response {
   const rawLimit = params.get('limit') ?? '20'
   const limit = Number(rawLimit)
@@ -1414,6 +1544,7 @@ function writeMilestone(project: StoredProject, input: Record<string, unknown>, 
   if (unknownKey !== undefined) return invalid(unknownKey, `unknown field ${unknownKey}`)
   const problem = deliveryInputProblem(input, !current, MILESTONE_NAME_MAX)
   if (problem) return invalid(problem.path, problem.message)
+  if (input.targetDate != null && !validDeliveryDate(input.targetDate)) return invalid('targetDate', 'Expected a calendar date')
   const name = typeof input.name === 'string' ? input.name.trim() : current!.name
   if (project.milestones.some((item) => item !== current && item.name === name)) return conflict('a milestone with this name exists')
   const milestone: StoredMilestone = current ?? { id: nextId(), projectId: project.id, name, description: '', targetDate: null }
@@ -2437,26 +2568,27 @@ function callerOf(request: Request): Caller | Response {
   return { actor: agentActor(agent), role: 'Viewer', agent, scopes }
 }
 
-/** `Idempotency-Key` on a POST (multipart attachment uploads excepted): the first response is kept 24 h per (actor, key) and replayed; the same key with another body → 409. */
-async function idempotent(request: Request, handle: () => Promise<Response | undefined>): Promise<Response | undefined> {
+/** Replay the first POST for 24 h per (actor, key); never replay another project's response. */
+async function idempotent(request: Request, url: URL, handle: () => Promise<Response | undefined>): Promise<Response | undefined> {
   const multipart = (request.headers.get('Content-Type') ?? '').startsWith('multipart/form-data')
   const key = request.method === 'POST' && !multipart ? request.headers.get('Idempotency-Key') : null
   if (key === null) return handle()
   if (!key || key.length > IDEMPOTENCY_KEY_MAX) return invalid('Idempotency-Key', `Idempotency-Key must be 1–${IDEMPOTENCY_KEY_MAX} characters`)
-  const sent = await request.clone().text()
+  const fingerprint = new Bun.CryptoHasher('sha256')
+    .update(`${request.method}\0${url.pathname}${url.search}\0${request.headers.get('Content-Type') ?? ''}\0`)
+    .update(await request.clone().arrayBuffer()).digest('hex')
   const slot = `${who().actor.sub}\n${key}`
   const at = wallClock()
   const stored = state.idempotency.get(slot)
   if (stored && at - stored.at < IDEMPOTENCY_TTL_MS) {
-    if (stored.body !== sent) return conflict('this Idempotency-Key was used with a different body')
-    return new Response(stored.status === 204 ? null : stored.response, { status: stored.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
+    if (stored.fingerprint !== fingerprint) return conflict('Idempotency-Key was already used for a different request')
+    return (await stored.response)?.clone()
   }
-  const response = await handle()
-  if (!response) return response
-  // Expired rows go when a new one is written.
+  // Reserve the key before awaiting the write so overlapping retries share it.
   for (const [other, row] of state.idempotency) if (at - row.at >= IDEMPOTENCY_TTL_MS) state.idempotency.delete(other)
-  state.idempotency.set(slot, { body: sent, status: response.status, response: await response.clone().text(), at })
-  return response
+  const response = handle()
+  state.idempotency.set(slot, { fingerprint, response, at })
+  return (await response)?.clone()
 }
 
 /** Handles `/api/tracker/v1/*`; undefined for any other path. */
@@ -2491,7 +2623,7 @@ export async function trackerRoutes(request: Request, url: URL): Promise<Respons
   }
   const caller = callerOf(request)
   if (caller instanceof Response) return caller
-  return callerContext.run(caller, () => idempotent(request, () => routes(request, url, route)))
+  return callerContext.run(caller, () => idempotent(request, url, () => routes(request, url, route)))
 }
 
 async function routes(request: Request, url: URL, route: string): Promise<Response | undefined> {
@@ -2651,10 +2783,12 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
     return json(teamView(team), current ? 200 : 201)
   }
 
-  // Projects (any caller writes; archiving and deleting are Admin only)
+  // Projects (any caller writes; archiving and deleting projects are Admin only)
+  if (route === 'GET /project-timeline') return json({ items: timelineMarkers() })
   if (route === 'GET /projects') {
-    const includeArchived = url.searchParams.get('includeArchived') === 'true'
-    const items = state.projects.filter((project) => includeArchived || project.archivedAt === null).sort((a, b) => a.name.localeCompare(b.name))
+    const includeArchived = url.searchParams.get('includeArchived') ?? 'false'
+    if (includeArchived !== 'true' && includeArchived !== 'false') return fail(400, 'invalid', 'includeArchived must be true or false')
+    const items = state.projects.filter((project) => includeArchived === 'true' || project.archivedAt === null).sort((a, b) => a.name.localeCompare(b.name))
     return json({ items: items.map(projectView) })
   }
   if (route === 'POST /projects') {
@@ -2662,18 +2796,32 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
     if (!input) return invalid('', 'A JSON object is required')
     const problem = projectInputProblem(input)
     if (problem) return invalid(problem.path, problem.message)
+    const dates = projectDates(input)
+    if (dates instanceof Response) return dates
     const name = (input.name as string).trim()
     if (state.projects.some((project) => project.name === name)) return conflict('a project with this name exists')
     const time = now()
     const project: StoredProject = {
       id: nextId(), name, description: (input.description as string | undefined) ?? '',
       outcome: (input.outcome as string | undefined) ?? '', phase: (input.phase as ProjectPhase | undefined) ?? null,
-      targetDate: (input.targetDate as string | undefined) ?? null, color: (input.color as LabelColor | undefined) ?? 'gray',
-      lead: null, teamIds: [], milestones: [], updates: [], archivedAt: null, createdAt: time, updatedAt: time,
+      ...dates, color: (input.color as LabelColor | undefined) ?? 'gray',
+      lead: null, teamIds: [], milestones: [], updates: [], documents: new Map(), archivedAt: null, createdAt: time, updatedAt: time,
     }
     setProjectParticipants(project, input)
     state.projects.push(project)
     return json(projectView(project), 201)
+  }
+  if ((match = route.match(/^POST \/projects\/([^/]+)\/documents$/)) || (match = route.match(/^PATCH \/projects\/([^/]+)\/documents\/([^/]+)$/))) {
+    return writeProjectDocument(decodeURIComponent(match[1]!), match[2] && decodeURIComponent(match[2]), request)
+  }
+  if ((match = route.match(/^GET \/projects\/([^/]+)\/documents(?:\/([^/]+)(?:\/(revisions)(?:\/([^/]+))?)?)?$/))) {
+    const [, rawProjectId, rawDocumentId, revisions, rawRevision] = match
+    const projectId = decodeURIComponent(rawProjectId!)
+    const project = state.projects.find((item) => item.id === projectId)
+    if (!rawDocumentId) return project ? projectDocuments(project) : notFound()
+    const history = project?.documents.get(decodeURIComponent(rawDocumentId))
+    if (revisions) return documentRevisions(history, url.searchParams, rawRevision && decodeURIComponent(rawRevision))
+    return history ? json(history.at(-1)) : notFound()
   }
   if (
     (match = route.match(/^(GET|POST) \/projects\/([^/]+)\/(updates|milestones)$/)) ||
@@ -2705,6 +2853,7 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
       if (!isAdmin()) return forbidden()
       if (live().some((issue) => issue.projectId === project.id)) return conflict('issues still belong to this project; archive it instead')
       if (project.updates.length || project.milestones.length) return conflict('project has updates or milestones; archive it instead')
+      if (project.documents.size) return conflict('Project has documents; archive it instead')
       for (const issue of state.issues) if (issue.projectId === project.id) issue.projectId = null
       state.projects = state.projects.filter((candidate) => candidate !== project)
       return noContent()
@@ -2714,13 +2863,15 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
     if ('archived' in input && !isAdmin()) return forbidden()
     const problem = projectInputProblem(input, project)
     if (problem) return invalid(problem.path, problem.message)
+    const dates = projectDates(input, project)
+    if (dates instanceof Response) return dates
     if (typeof input.name === 'string' && state.projects.some((other) => other !== project && other.name === (input.name as string).trim())) return conflict('a project with this name exists')
     setProjectParticipants(project, input)
     if (typeof input.name === 'string') project.name = input.name.trim()
     if (typeof input.description === 'string') project.description = input.description
     if (typeof input.outcome === 'string') project.outcome = input.outcome
     if ('phase' in input) project.phase = input.phase as ProjectPhase | null
-    if ('targetDate' in input) project.targetDate = input.targetDate as string | null
+    Object.assign(project, dates)
     if (typeof input.color === 'string') project.color = input.color as LabelColor
     if (typeof input.archived === 'boolean' && input.archived !== (project.archivedAt !== null)) project.archivedAt = input.archived ? now() : null
     project.updatedAt = now()

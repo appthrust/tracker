@@ -47,7 +47,10 @@ export function useDocumentMutations(projectId: string) {
     ])
   }
   return {
-    create: useMutation({ mutationFn: (input: CreateDocumentInput) => projects.createDocument(projectId, input), onSuccess }),
+    create: useMutation({
+      mutationFn: ({ input, key }: { input: CreateDocumentInput; key: string }) => projects.createDocument(projectId, input, key),
+      onSuccess,
+    }),
     update: useMutation({ mutationFn: ({ id, input }: { id: string; input: UpdateDocumentInput }) => projects.updateDocument(projectId, id, input), onSuccess }),
   }
 }

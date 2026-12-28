@@ -492,7 +492,7 @@ export interface TrackerApi {
     timeline(): Promise<TimelineMarker[]>
     documents(projectId: string): Promise<ProjectDocumentSummary[]>
     document(projectId: string, documentId: string): Promise<ProjectDocument>
-    createDocument(projectId: string, input: CreateDocumentInput): Promise<ProjectDocument>
+    createDocument(projectId: string, input: CreateDocumentInput, idempotencyKey?: string): Promise<ProjectDocument>
     updateDocument(projectId: string, documentId: string, input: UpdateDocumentInput): Promise<ProjectDocument>
     revisions(projectId: string, documentId: string, before?: number | null): Promise<DocumentRevisionPage>
     revision(projectId: string, documentId: string, revision: number): Promise<ProjectDocument>
@@ -684,7 +684,7 @@ export function createTrackerApi(fetcher: Fetcher = (input, init) => fetch(input
       timeline: () => list<TimelineMarker>('/project-timeline'),
       documents: (projectId) => list<ProjectDocumentSummary>(`/projects/${id(projectId)}/documents`),
       document: (projectId, documentId) => send<ProjectDocument>('GET', `/projects/${id(projectId)}/documents/${id(documentId)}`),
-      createDocument: (projectId, input) => send<ProjectDocument>('POST', `/projects/${id(projectId)}/documents`, input),
+      createDocument: (projectId, input, idempotencyKey) => send<ProjectDocument>('POST', `/projects/${id(projectId)}/documents`, input, { idempotencyKey }),
       updateDocument: (projectId, documentId, input) => send<ProjectDocument>('PATCH', `/projects/${id(projectId)}/documents/${id(documentId)}`, input),
       revisions: (projectId, documentId, before) =>
         send<DocumentRevisionPage>('GET', `/projects/${id(projectId)}/documents/${id(documentId)}/revisions${before == null ? '' : `?before=${before}`}`),

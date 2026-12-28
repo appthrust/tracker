@@ -13,6 +13,24 @@ import { compactFilter, GROUP_BYS, SORTS } from '../model/issues'
 
 export type ListSearch = { filter?: string; sort?: string; layout?: string; group?: string; issue?: string; project?: string }
 
+/** Shareable portfolio filters; these are not issue filters and do not set Project membership. */
+export type PortfolioSearch = { phase?: string; team?: string; health?: string; q?: string; scale?: 'week' | 'quarter'; date?: string }
+
+export function validatePortfolioSearch(raw: Record<string, unknown>): PortfolioSearch {
+  const search: PortfolioSearch = {}
+  for (const key of ['phase', 'team', 'health', 'q'] as const) {
+    const value = raw[key]
+    if (typeof value === 'string' && value) search[key] = value
+  }
+  if (raw.scale === 'week' || raw.scale === 'quarter') search.scale = raw.scale
+  const day = raw.date
+  if (typeof day === 'string' && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const parsed = new Date(`${day}T00:00:00Z`)
+    if (Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day) search.date = day
+  }
+  return search
+}
+
 export const paths = {
   /** The daily start page: short previews of the queues, never a list. */
   home: '/',

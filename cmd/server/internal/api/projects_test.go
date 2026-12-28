@@ -92,7 +92,9 @@ func TestProjectDeliveryAndScopedProgress(t *testing.T) {
 	h := newHarness(t)
 	other := call[map[string]json.RawMessage](h, "viewer", "POST", "/projects", map[string]string{"name": "Other"}, 201)
 	require.JSONEq(t, `""`, string(other["outcome"]))
+	require.JSONEq(t, `null`, string(other["startDate"]))
 	require.JSONEq(t, `null`, string(other["targetDate"]))
+	require.JSONEq(t, `0`, string(other["documentCount"]))
 	require.JSONEq(t, `null`, string(other["phase"]))
 	require.JSONEq(t, `null`, string(other["lead"]))
 	require.JSONEq(t, `[]`, string(other["teamIds"]))
@@ -104,10 +106,11 @@ func TestProjectDeliveryAndScopedProgress(t *testing.T) {
 
 	outcome := strings.Repeat("あ", 341) + "!"
 	project := call[domain.Project](h, "viewer", "POST", "/projects", map[string]string{
-		"name": "Launch", "description": "Notes", "outcome": outcome, "targetDate": "2028-02-29", "phase": "active",
+		"name": "Launch", "description": "Notes", "outcome": outcome, "startDate": "2028-01-01", "targetDate": "2028-02-29", "phase": "active",
 	}, 201)
 	path := "/projects/" + project.ID
 	require.Equal(t, outcome, project.Outcome)
+	require.Equal(t, new("2028-01-01"), project.StartDate)
 	require.Equal(t, new("2028-02-29"), project.TargetDate)
 	require.Equal(t, new("active"), project.Phase)
 	require.Equal(t, project, call[domain.Project](h, "viewer", "GET", path, nil, 200))
@@ -124,6 +127,7 @@ func TestProjectDeliveryAndScopedProgress(t *testing.T) {
 	call[any](h, "viewer", "PATCH", path, map[string]any{"archived": true, "phase": "completed"}, 403)
 	updated := call[domain.Project](h, "viewer", "PATCH", path, map[string]string{"phase": "completed"}, 200)
 	require.Equal(t, project.Outcome, updated.Outcome)
+	require.Equal(t, project.StartDate, updated.StartDate)
 	require.Equal(t, project.TargetDate, updated.TargetDate)
 	require.Equal(t, new("completed"), updated.Phase)
 	require.False(t, updated.Archived)
@@ -139,12 +143,72 @@ func TestProjectDeliveryAndScopedProgress(t *testing.T) {
 	require.Equal(t, updated.Phase, archived.Phase)
 	cleared := call[domain.Project](h, "viewer", "PATCH", path, map[string]any{"outcome": "", "targetDate": nil, "phase": nil}, 200)
 	require.Empty(t, cleared.Outcome)
+	require.Equal(t, project.StartDate, cleared.StartDate)
 	require.Nil(t, cleared.TargetDate)
 	require.Nil(t, cleared.Phase)
 	require.True(t, cleared.Archived)
 	require.Equal(t, project.Description, cleared.Description)
 	require.Equal(t, updated.Progress, cleared.Progress)
 	require.Equal(t, cleared, call[domain.Project](h, "viewer", "GET", path, nil, 200))
+}
+
+func TestProjectDateRangeEdits(t *testing.T) {
+	h := newHarness(t)
+	project := call[domain.Project](h, "viewer", "POST", "/projects", map[string]any{
+		"name": "Launch", "startDate": nil, "targetDate": "2028-02-29",
+	}, 201)
+	require.Nil(t, project.StartDate)
+	path := "/projects/" + project.ID
+	patch := func(input map[string]any) domain.Project {
+		t.Helper()
+		return call[domain.Project](h, "viewer", "PATCH", path, input, 200)
+	}
+	sameDay := patch(map[string]any{"startDate": "2028-02-29"})
+	require.Equal(t, new("2028-02-29"), sameDay.StartDate)
+	require.Equal(t, sameDay.StartDate, sameDay.TargetDate)
+	for _, input := range []map[string]string{
+		{"startDate": "2028-03-01"}, {"targetDate": "2028-02-28"},
+	} {
+		failure := call[httpx.Error](h, "viewer", "PATCH", path, input, 400)
+		require.Equal(t, "invalid", failure.Code)
+	}
+	require.Equal(t, sameDay, call[domain.Project](h, "reader", "GET", path, nil, 200))
+
+	// Moving both dates past the old target is one valid edit.
+	moved := patch(map[string]any{"startDate": "2028-03-01", "targetDate": "2028-03-02"})
+	require.Equal(t, new("2028-03-01"), moved.StartDate)
+	require.Equal(t, new("2028-03-02"), moved.TargetDate)
+	targetOnly := patch(map[string]any{"startDate": nil})
+	require.Nil(t, targetOnly.StartDate)
+	require.Equal(t, moved.TargetDate, targetOnly.TargetDate)
+	startOnly := patch(map[string]any{"startDate": "9999-12-31", "targetDate": nil})
+	require.Equal(t, new("9999-12-31"), startOnly.StartDate)
+	require.Nil(t, startOnly.TargetDate)
+	require.Equal(t, []domain.Project{startOnly}, call[items[domain.Project]](h, "reader", "GET", "/projects", nil, 200).Items)
+}
+
+func TestProjectDocumentProjectionKeepsIssueCounts(t *testing.T) {
+	h := newHarness(t)
+	project := call[domain.Project](h, "viewer", "POST", "/projects", map[string]string{"name": "Launch"}, 201)
+	path := "/projects/" + project.ID
+	doc := call[struct {
+		ID string `json:"id"`
+	}](h, "viewer", "POST", path+"/documents", map[string]string{"title": "Scope", "kind": "design", "body": "Initial scope"}, 201)
+	call[any](h, "viewer", "PATCH", path+"/documents/"+doc.ID, map[string]any{"archived": true, "expectedRevision": 1}, 200)
+	require.Equal(t, 1, call[domain.Project](h, "reader", "GET", path, nil, 200).DocumentCount)
+	conflict := call[httpx.Error](h, "admin", "DELETE", path, nil, 409)
+	require.Equal(t, "conflict", conflict.Code)
+
+	call[any](h, "viewer", "POST", path+"/documents", map[string]string{"title": "Plan", "kind": "note", "body": "New scope"}, 201)
+	call[any](h, "viewer", "POST", "/issues", map[string]string{"title": "Build", "type": "task", "estimate": "S", "projectId": project.ID}, 201)
+	updated := call[domain.Project](h, "viewer", "PATCH", path, map[string]string{"outcome": "Ship"}, 200)
+	require.Equal(t, 2, updated.DocumentCount)
+	require.Equal(t, 1, updated.IssueCount)
+	require.Equal(t, 1, updated.OpenIssueCount)
+	require.Equal(t, domain.Progress{Total: 1, Points: domain.ProgressPoints{Total: 2}}, updated.Progress)
+	other := call[domain.Project](h, "viewer", "POST", "/projects", map[string]string{"name": "Other"}, 201)
+	require.Zero(t, other.DocumentCount)
+	require.Equal(t, []domain.Project{updated, other}, call[items[domain.Project]](h, "reader", "GET", "/projects", nil, 200).Items)
 }
 
 func TestProjectRequestValidation(t *testing.T) {
@@ -154,6 +218,8 @@ func TestProjectRequestValidation(t *testing.T) {
 		{"name": ""}, {"name": " "}, {"name": strings.Repeat("あ", 61)}, {"name": nil},
 		{"description": strings.Repeat("あ", 1366)}, {"description": nil},
 		{"outcome": strings.Repeat("あ", 342)}, {"outcome": nil}, {"outcome": "text\x00"},
+		{"startDate": ""}, {"startDate": "0000-01-01"}, {"startDate": "2026-02-29"}, {"startDate": 20260101},
+		{"startDate": "2028-03-01", "targetDate": "2028-02-29"}, {"documentCount": 1},
 		{"targetDate": ""}, {"targetDate": "0000-01-01"}, {"targetDate": "2026-02-29"}, {"targetDate": 20260101},
 		{"phase": ""}, {"phase": "archived"}, {"phase": false}, {"progress": map[string]any{}},
 		{"lead": map[string]string{"sub": "viewer"}}, {"leadName": "Spoof"}, {"leadSub": 42}, {"leadSub": ""},

@@ -1,4 +1,5 @@
 import { infiniteQueryOptions, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
+import { timelineMarkersQuery } from './project-planning'
 import { projectsQuery } from './queries'
 import { trackerApi, type CreateMilestoneInput, type CreateProjectUpdate, type UpdateMilestoneInput } from './tracker'
 
@@ -35,7 +36,10 @@ export function milestonesQuery(projectId: string | null | undefined) {
 
 export function useMilestoneMutations(projectId: string) {
   const client = useQueryClient()
-  const onSuccess = () => client.invalidateQueries({ queryKey: milestonesQuery(projectId).queryKey })
+  const onSuccess = () => Promise.all([
+    client.invalidateQueries({ queryKey: milestonesQuery(projectId).queryKey }),
+    client.invalidateQueries({ queryKey: timelineMarkersQuery.queryKey }),
+  ])
   return {
     create: useMutation({ mutationFn: (input: CreateMilestoneInput) => trackerApi.projects.createMilestone(projectId, input), onSuccess }),
     update: useMutation({ mutationFn: ({ id, input }: { id: string; input: UpdateMilestoneInput }) => trackerApi.projects.updateMilestone(projectId, id, input), onSuccess }),

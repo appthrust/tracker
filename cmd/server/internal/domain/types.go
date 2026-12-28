@@ -61,7 +61,9 @@ type Project struct {
 	Name           string     `json:"name"`
 	Description    string     `json:"description"`
 	Outcome        string     `json:"outcome"`
+	StartDate      *string    `json:"startDate"`
 	TargetDate     *string    `json:"targetDate"`
+	DocumentCount  int        `json:"documentCount"`
 	Phase          *string    `json:"phase"`
 	Lead           *Person    `json:"lead"`
 	TeamIDs        []string   `json:"teamIds"`
@@ -74,6 +76,12 @@ type Project struct {
 	OpenIssueCount int        `json:"openIssueCount"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	UpdatedAt      time.Time  `json:"updatedAt"`
+}
+type TimelineMarker struct {
+	ID         string `json:"id"`
+	ProjectID  string `json:"projectId"`
+	Name       string `json:"name"`
+	TargetDate string `json:"targetDate"`
 }
 type Report struct {
 	Environment string `json:"environment"`

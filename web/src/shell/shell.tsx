@@ -12,7 +12,7 @@
 import { AppSwitcher } from '@appthrust/app-launcher'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { Bookmark, Bot, Bug, Columns3, Command, FolderKanban, Hand, House, Inbox, Languages, List, Menu, Plus, Search, Settings, SquareKanban, UserRoundPen, Users, X, Zap } from 'lucide-react'
+import { Bookmark, Bot, Bug, ChartGantt, Columns3, Command, FolderKanban, Hand, House, Inbox, Languages, List, Menu, Plus, Search, Settings, SquareKanban, UserRoundPen, Users, X, Zap } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { issueGroupsQuery } from '../api/issue-groups'
 import { inboxQuery, sprintsQuery } from '../api/queries'
@@ -171,9 +171,13 @@ export function Shell({ children }: { children: ReactNode }) {
             <Users aria-hidden />
             {t('tracker.team.plural')}
           </HrefLink>
-          <HrefLink href={paths.projects} className={NAV_LINK} activeProps={NAV_ACTIVE} onClick={() => setMenuOpen(false)}>
+          <HrefLink href={paths.projects} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ exact: true, includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <FolderKanban aria-hidden />
             {t('tracker.project.sidebar')}
+          </HrefLink>
+          <HrefLink href={paths.timeline} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
+            <ChartGantt aria-hidden />
+            {t('tracker.nav.projectTimeline')}
           </HrefLink>
           <HrefLink href={listHref(paths.issues, { project: scope })} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <List aria-hidden />
@@ -253,7 +257,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <li key={project.id}>
                 <HrefLink
                   href={onList ? listHref(listPath, { project: project.id }) : paths.project(project.id)}
-                  className={cn(NAV_LINK, (pathname === paths.project(project.id) || (onList && scope === project.id)) && NAV_ACTIVE.className)}
+                  className={cn(NAV_LINK, (pathname === paths.project(project.id) || pathname.startsWith(`${paths.project(project.id)}/`) || (onList && scope === project.id)) && NAV_ACTIVE.className)}
                   aria-current={onList && scope === project.id ? 'page' : undefined}
                   activeOptions={{ includeSearch: true }}
                   title={t('tracker.project.openCount', { count: project.openIssueCount })}

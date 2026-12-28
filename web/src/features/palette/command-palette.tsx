@@ -9,7 +9,7 @@
 // back, Escape closes.
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChevronLeft, Circle, CircleDashed, Columns3, Diamond, FolderKanban, Hand, House, Inbox, Languages, List, Plus, Ruler, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Users, Zap } from 'lucide-react'
+import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChartGantt, ChevronLeft, Circle, CircleDashed, Columns3, Diamond, FileText, FolderKanban, Hand, House, Inbox, Languages, List, Plus, Ruler, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Users, Zap } from 'lucide-react'
 import { Dialog as RDialog } from 'radix-ui'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { milestonesQuery } from '../../api/project-delivery'
@@ -311,11 +311,16 @@ function Palette() {
       if (current.length === 1) list.push({ id: 'act-open', group: groupActions, label: t('tracker.palette.openIssue', { identifier: current[0]!.identifier }), icon: <ArrowRight />, run: go(paths.issue(current[0]!.identifier)) })
     }
     const nav = t('tracker.palette.groupNavigate')
+    const scope = projectId ?? uiStore.state.scope
+    if (scope && projects.some((project) => project.id === scope)) {
+      list.push({ id: 'nav-documents', group: nav, label: t('tracker.nav.documents'), icon: <FileText />, run: go(paths.documents(scope)) })
+    }
     list.push(
       { id: 'nav-new', group: nav, label: t('tracker.nav.newIssue'), icon: <Plus />, hint: 'C', run: () => (setUi({ newIssue: {} }), 'close') },
       { id: 'nav-home', group: nav, label: t('tracker.nav.home'), icon: <House />, run: go(paths.home) },
       { id: 'nav-teams', group: nav, label: t('tracker.team.plural'), icon: <Users />, run: go(paths.teams) },
       { id: 'nav-projects', group: nav, label: t('tracker.project.sidebar'), icon: <FolderKanban />, run: go(paths.projects) },
+      { id: 'nav-timeline', group: nav, label: t('tracker.nav.projectTimeline'), icon: <ChartGantt />, run: go(paths.timeline) },
       ...activeTeams.map((team) => ({ id: `nav-team-${team.id}`, group: nav, label: team.name, icon: <Users />, run: go(paths.team(team.id)) })),
       { id: 'nav-inbox', group: nav, label: t('tracker.palette.goInbox'), icon: <Inbox />, hint: 'G I', run: go(paths.inbox) },
       { id: 'nav-report', group: nav, label: t('tracker.nav.report'), icon: <Bug />, hint: '⇧R', run: go(paths.report) },

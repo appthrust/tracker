@@ -1,6 +1,7 @@
 // `/projects`: the portfolio — each project's outcome, lead, teams, phase,
 // reported health, target date and work-only progress, filtered by phase,
 // team, health and words, with archived projects in their own closed area.
+// `/projects/timeline`: the same portfolio and filters against the calendar.
 // `/projects/<id>`: one project's outcome, facts, latest update, milestones,
 // scoped links to its epics, stories and work items, the saved views filtered
 // to exactly it, and its description. Phase and health are what people say:
@@ -8,14 +9,15 @@
 // project page is the shell's project scope (new issues, sidebar links); the
 // portfolio clears it.
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
-import { ArchiveRestore, ArrowRight, Bookmark, CheckCircle2, ChevronRight, Columns3, Layers, List, Pencil, Plus, Settings } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import { ArchiveRestore, ArrowRight, Bookmark, CalendarRange, CheckCircle2, ChevronRight, Columns3, Layers, List, Pencil, Plus, Settings } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { timelineMarkersQuery } from '../../api/project-planning'
 import { projectsQuery, useProjectMutations } from '../../api/queries'
 import type { IssueType, ProjectPhase } from '../../api/tracker'
 import { useText } from '../../i18n'
 import { WORK_ITEM_TYPES } from '../../model/issues'
-import { listHref, paths } from '../../routes/paths'
+import { listHref, paths, validatePortfolioSearch, type PortfolioSearch } from '../../routes/paths'
 import { ActionError, Badge, Button, cn, EmptyState, HrefLink, LinkButton, Loading, LoadFailed, Markdown, Notice, Section, SelectInput, TextInput, useDocumentTitle } from '../../ui'
 import { FILTER_INPUT_ID } from '../issues/filter-bar'
 import { CreateProjectDialog, EditProjectDialog, PHASE_TEXT, ProjectSwatch } from '../issues/projects'
@@ -24,10 +26,13 @@ import { useReference } from '../issues/use-reference'
 import { ProgressBar, TypeIcon } from '../issues/visuals'
 import { useToday } from '../sprints/sprint-ui'
 import { setUi } from '../ui-state'
+import { formatCalendarDay } from './milestone-rules'
 import { MilestonesSection } from './milestones-section'
 import { LeadName, TeamLinks, TeamNames } from './ownership'
-import { isPastTarget, matchesProject, NO_PROJECT_FILTER, orderProjects, PHASE_FILTERS, PROJECT_HEALTHS, projectViews, readProjects, type HealthFilter, type ProjectFilter, type ProjectSummary } from './project-rules'
+import { ProjectDocumentsSection } from './project-documents'
+import { changePortfolioSearch, HEALTH_FILTERS, isPastTarget, matchesProject, orderProjects, PHASE_FILTERS, portfolioFilter, projectViews, readProjects, type ProjectFilter, type ProjectSummary } from './project-rules'
 import { ProjectTabs } from './project-tabs'
+import { ProjectTimeline } from './project-timeline'
 import { HEALTH_TEXT, HealthSummary, ProjectUpdates } from './project-updates'
 
 const PHASE_TONE: Record<ProjectPhase, string> = {
@@ -61,15 +66,39 @@ function TargetDate({ project }: { project: ProjectSummary }) {
   )
 }
 
-export function ProjectsPage() {
+const SEARCH_DEBOUNCE_MS = 250
+
+/** The list, or the same projects on a calendar. Filters and period live in the URL, so switching between the two, sharing and Back keep them. */
+export function ProjectsPage({ timeline = false }: { timeline?: boolean }) {
   const { t } = useText()
   const navigate = useNavigate()
   const { teams } = useReference()
   const query = useQuery({ ...projectsQuery, select: readProjects })
-  const [filter, setFilter] = useState(NO_PROJECT_FILTER)
-  const narrow = (change: Partial<ProjectFilter>) => setFilter((current) => ({ ...current, ...change }))
+  // Read beside the projects, once for every row.
+  const markers = useQuery({ ...timelineMarkersQuery, enabled: timeline })
+  const path = timeline ? paths.timeline : paths.projects
+  // The loose read also returns parameters the route dropped as invalid.
+  const raw: Record<string, unknown> = useSearch({ strict: false })
+  const search = useMemo(() => validatePortfolioSearch(raw), [raw])
+  // Typed words narrow at once and reach the URL when typing settles; an outside change (Back, a link, clear) resets the box.
+  const [words, setWords] = useState(search.q ?? '')
+  useEffect(() => setWords(search.q ?? ''), [search.q])
+  const setSearch = useCallback(
+    (patch: PortfolioSearch) => void navigate({ to: path, search: changePortfolioSearch(search, { q: words, ...patch }), replace: true, resetScroll: false } as never),
+    [navigate, path, search, words]
+  )
+  useEffect(() => {
+    if (words === (search.q ?? '')) return
+    const timer = setTimeout(() => setSearch({}), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [words, search.q, setSearch])
+  const filter: ProjectFilter = { ...portfolioFilter(search), query: words }
+  const layoutHref = (to: string) => {
+    const query = new URLSearchParams(changePortfolioSearch(search, { q: words }) as Record<string, string>).toString()
+    return query ? `${to}?${query}` : to
+  }
   const [creating, setCreating] = useState(false)
-  useDocumentTitle(t('tracker.project.sidebar'))
+  useDocumentTitle(timeline ? `${t('tracker.nav.projectTimeline')} · ${t('tracker.project.sidebar')}` : t('tracker.project.sidebar'))
   useEffect(() => setUi({ scope: null }), [])
 
   const ordered = orderProjects(query.data ?? [])
@@ -78,6 +107,48 @@ export function ProjectsPage() {
   const archived = ordered.filter((project) => project.archived && matchesProject(project, filter))
   // An archived team is offered only while a project still names it.
   const filterTeams = teams.filter((team) => !team.archived || team.id === filter.team || ordered.some((project) => project.teamIds.includes(team.id)))
+
+  /** The matching projects drawn by `render`, or why there are none; archived ones stay closed below. */
+  const results = (render: (projects: readonly ProjectSummary[]) => ReactNode) => (
+    <>
+      {active.length === 0 ? (
+        <EmptyState
+          icon={<Layers />}
+          title={t('tracker.project.portfolioEmptyTitle')}
+          body={t('tracker.project.portfolioEmptyBody')}
+          action={
+            <Button tone="primary" icon={<Plus />} onClick={() => setCreating(true)}>
+              {t('tracker.project.createTitle')}
+            </Button>
+          }
+        />
+      ) : shown.length === 0 ? (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-stone-300 bg-white px-4 py-4 text-sm text-stone-500">
+          <p>{t('tracker.project.noneMatch')}</p>
+          <Button
+            size="sm"
+            onClick={() => {
+              setWords('')
+              setSearch({ phase: undefined, team: undefined, health: undefined, q: undefined })
+            }}
+          >
+            {t('tracker.filter.clear')}
+          </Button>
+        </div>
+      ) : (
+        render(shown)
+      )}
+      {archived.length > 0 ? (
+        <details className="group pt-2">
+          <summary className="flex min-h-10 w-fit cursor-pointer list-none items-center gap-1 rounded pr-2 text-xs font-medium text-stone-500 hover:text-stone-900 md:min-h-8 [&::-webkit-details-marker]:hidden">
+            <ChevronRight aria-hidden className="size-3.5 transition-transform group-open:rotate-90" />
+            {t('tracker.project.archivedCount', { count: archived.length })}
+          </summary>
+          <div className="mt-2">{render(archived)}</div>
+        </details>
+      ) : null}
+    </>
+  )
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -93,8 +164,12 @@ export function ProjectsPage() {
           </Button>
         </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto" aria-busy={query.isFetching || undefined}>
-        <div className="mx-auto max-w-5xl space-y-4 px-4 py-6 sm:px-6">
+      <nav aria-label={t('tracker.timeline.views')} className="flex min-h-10 shrink-0 items-stretch gap-4 border-b border-line bg-white px-4 text-[13px] whitespace-nowrap sm:px-6">
+        <LayoutTab href={layoutHref(paths.projects)} current={!timeline} icon={<List />} title={t('tracker.list.layoutList')} />
+        <LayoutTab href={layoutHref(paths.timeline)} current={timeline} icon={<CalendarRange />} title={t('tracker.nav.projectTimeline')} />
+      </nav>
+      <div className="min-h-0 flex-1 overflow-y-auto" aria-busy={query.isFetching || markers.isFetching || undefined}>
+        <div className={cn('mx-auto space-y-4 px-4 py-6 sm:px-6', timeline ? 'max-w-7xl' : 'max-w-5xl')}>
           {!query.data ? (
             query.isError ? (
               <LoadFailed error={query.error} onRetry={() => void query.refetch()} />
@@ -112,7 +187,7 @@ export function ProjectsPage() {
                         key={value}
                         type="button"
                         aria-pressed={filter.phase === value}
-                        onClick={() => narrow({ phase: value })}
+                        onClick={() => setSearch({ phase: value })}
                         className={cn(
                           'h-9 shrink-0 rounded px-2.5 text-xs whitespace-nowrap focus-visible:-outline-offset-2 md:h-7',
                           filter.phase === value ? 'bg-white font-medium text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900'
@@ -131,11 +206,11 @@ export function ProjectsPage() {
                         type="search"
                         aria-label={t('tracker.project.search')}
                         placeholder={t('tracker.project.search')}
-                        value={filter.query}
-                        onChange={(event) => narrow({ query: event.target.value })}
+                        value={words}
+                        onChange={(event) => setWords(event.target.value)}
                       />
                     </div>
-                    <SelectInput aria-label={t('tracker.filter.team')} value={filter.team} onChange={(event) => narrow({ team: event.target.value })}>
+                    <SelectInput aria-label={t('tracker.filter.team')} value={filter.team} onChange={(event) => setSearch({ team: event.target.value })}>
                       <option value="all">{t('tracker.project.allTeams')}</option>
                       {filterTeams.map((team) => (
                         <option key={team.id} value={team.id}>
@@ -143,56 +218,53 @@ export function ProjectsPage() {
                         </option>
                       ))}
                       <option value="none">{t('tracker.project.noTeams')}</option>
+                      {/* A link can name a team that is gone; say so instead of showing "All teams". */}
+                      {filter.team !== 'all' && filter.team !== 'none' && !teams.some((team) => team.id === filter.team) ? <option value={filter.team}>{t('tracker.team.unknown')}</option> : null}
                     </SelectInput>
-                    <SelectInput aria-label={t('tracker.project.filterHealth')} value={filter.health} onChange={(event) => narrow({ health: event.target.value as HealthFilter })}>
-                      <option value="all">{t('tracker.project.allHealth')}</option>
-                      {[...PROJECT_HEALTHS, 'none' as const].map((value) => (
+                    <SelectInput aria-label={t('tracker.project.filterHealth')} value={filter.health} onChange={(event) => setSearch({ health: event.target.value })}>
+                      {HEALTH_FILTERS.map((value) => (
                         <option key={value} value={value}>
-                          {t(HEALTH_TEXT[value])}
+                          {t(value === 'all' ? 'tracker.project.allHealth' : HEALTH_TEXT[value])}
                         </option>
                       ))}
                     </SelectInput>
                   </div>
                 </div>
               ) : null}
-              {active.length === 0 ? (
-                <EmptyState
-                  icon={<Layers />}
-                  title={t('tracker.project.portfolioEmptyTitle')}
-                  body={t('tracker.project.portfolioEmptyBody')}
-                  action={
-                    <Button tone="primary" icon={<Plus />} onClick={() => setCreating(true)}>
-                      {t('tracker.project.createTitle')}
-                    </Button>
-                  }
-                />
-              ) : shown.length === 0 ? (
-                <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-stone-300 bg-white px-4 py-4 text-sm text-stone-500">
-                  <p>{t('tracker.project.noneMatch')}</p>
-                  <Button size="sm" onClick={() => setFilter(NO_PROJECT_FILTER)}>
-                    {t('tracker.filter.clear')}
-                  </Button>
-                </div>
+              {timeline && query.data.length > 0 ? (
+                <ProjectTimeline
+                  scale={search.scale ?? 'month'}
+                  month={search.date?.slice(0, 7)}
+                  onScale={(scale) => setSearch({ scale: scale === 'month' ? undefined : scale })}
+                  onMonth={(month) => setSearch({ date: month && `${month}-01` })}
+                  markers={markers}
+                >
+                  {results}
+                </ProjectTimeline>
               ) : (
-                <ProjectList projects={shown} />
+                results((projects) => <ProjectList projects={projects} />)
               )}
-              {archived.length > 0 ? (
-                <details className="group pt-2">
-                  <summary className="flex min-h-10 w-fit cursor-pointer list-none items-center gap-1 rounded pr-2 text-xs font-medium text-stone-500 hover:text-stone-900 md:min-h-8 [&::-webkit-details-marker]:hidden">
-                    <ChevronRight aria-hidden className="size-3.5 transition-transform group-open:rotate-90" />
-                    {t('tracker.project.archivedCount', { count: archived.length })}
-                  </summary>
-                  <div className="mt-2">
-                    <ProjectList projects={archived} />
-                  </div>
-                </details>
-              ) : null}
             </>
           )}
         </div>
       </div>
       <CreateProjectDialog open={creating} onOpenChange={setCreating} onCreated={(project) => void navigate({ to: paths.project(project.id) } as never)} />
     </div>
+  )
+}
+
+function LayoutTab({ href, current, icon, title }: { href: string; current: boolean; icon: ReactNode; title: string }) {
+  return (
+    <HrefLink
+      href={href}
+      aria-current={current ? 'page' : undefined}
+      className={cn('flex shrink-0 items-center gap-1.5 border-b-2 py-2 [&_svg]:size-4', current ? 'border-accent font-medium text-accent-strong' : 'border-transparent text-stone-600 hover:text-stone-900')}
+    >
+      <span aria-hidden className="contents">
+        {icon}
+      </span>
+      {title}
+    </HrefLink>
   )
 }
 
@@ -272,7 +344,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
 }
 
 function ProjectDetail({ project, refreshError }: { project: ProjectSummary; refreshError: unknown }) {
-  const { t } = useText()
+  const { t, locale } = useText()
   const { me, views } = useReference()
   const { update } = useProjectMutations()
   const [editing, setEditing] = useState(false)
@@ -338,14 +410,26 @@ function ProjectDetail({ project, refreshError }: { project: ProjectSummary; ref
                 )}
               </div>
             )}
-            <dl className="mt-5 grid gap-x-6 gap-y-4 rounded-lg border border-line bg-white px-4 py-4 sm:grid-cols-2 lg:grid-cols-[8rem_12rem_minmax(0,1fr)]">
+            <dl className="mt-5 grid gap-x-6 gap-y-4 rounded-lg border border-line bg-white px-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
               <Fact label={t('tracker.project.phase')}>
                 <PhaseBadge phase={project.phase} />
+              </Fact>
+              <Fact label={t('tracker.project.startDate')}>
+                {project.startDate ? (
+                  <time dateTime={project.startDate} className="text-xs text-stone-600 tabular-nums">
+                    {formatCalendarDay(project.startDate, locale)}
+                  </time>
+                ) : (
+                  <span className="text-xs text-stone-500">{t('tracker.project.noStart')}</span>
+                )}
               </Fact>
               <Fact label={t('tracker.project.targetDate')}>
                 <TargetDate project={project} />
               </Fact>
-              <Fact label={t('tracker.hierarchy.progress')} className="sm:col-span-2 lg:col-span-1">
+              <Fact label={t('tracker.project.lead')}>
+                <LeadName lead={project.lead} />
+              </Fact>
+              <Fact label={t('tracker.hierarchy.progress')} className="sm:col-span-2">
                 {progress && progress.total > 0 ? (
                   <>
                     <ProgressBar progress={progress} className="w-full [&>[role=progressbar]]:flex-1" />
@@ -358,10 +442,7 @@ function ProjectDetail({ project, refreshError }: { project: ProjectSummary; ref
                 )}
                 {progress ? <p className="mt-1 text-xs text-stone-500">{t('tracker.project.progressHint')}</p> : null}
               </Fact>
-              <Fact label={t('tracker.project.lead')}>
-                <LeadName lead={project.lead} />
-              </Fact>
-              <Fact label={t('tracker.project.teams')} className="lg:col-span-2">
+              <Fact label={t('tracker.project.teams')} className="sm:col-span-2">
                 <TeamLinks teamIds={project.teamIds} />
               </Fact>
             </dl>
@@ -376,6 +457,8 @@ function ProjectDetail({ project, refreshError }: { project: ProjectSummary; ref
           <ProjectUpdates project={project} />
 
           <MilestonesSection projectId={project.id} archived={project.archived} />
+
+          <ProjectDocumentsSection projectId={project.id} archived={project.archived} />
 
           <Section title={t('tracker.project.contents')}>
             <ul className="divide-y divide-stone-100 overflow-hidden rounded-lg border border-line bg-white">

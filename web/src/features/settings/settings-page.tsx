@@ -407,8 +407,9 @@ function ProjectRow({ project, onUpdate, onDelete }: { project: Project; onUpdat
   const { t } = useText()
   const { me } = useReference()
   const blockedId = useId()
-  const inUse = project.issueCount > 0 || Boolean(project.lastUpdateAt)
-  const blockedText = project.lastUpdateAt ? t('tracker.settings.deleteReportedProject') : t('tracker.settings.deleteProjectBlocked', { name: project.name, count: project.issueCount })
+  const hasRecords = Boolean(project.lastUpdateAt || project.documentCount)
+  const inUse = project.issueCount > 0 || hasRecords
+  const blockedText = hasRecords ? t('tracker.settings.deleteReportedProject') : t('tracker.settings.deleteProjectBlocked', { name: project.name, count: project.issueCount })
   return (
     <li className="px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">

@@ -271,8 +271,14 @@ func ValidateProject(project Project) error {
 	if len(project.Outcome) > 1024 || !utf8.ValidString(project.Outcome) || strings.ContainsRune(project.Outcome, '\x00') {
 		return errors.New("Project outcome must be valid UTF-8 text without NUL and at most 1024 bytes")
 	}
+	if !validTargetDate(project.StartDate) {
+		return errors.New("Project start date must be YYYY-MM-DD with a year from 0001 to 9999")
+	}
 	if !validTargetDate(project.TargetDate) {
 		return errors.New("Project target date must be YYYY-MM-DD with a year from 0001 to 9999")
+	}
+	if project.StartDate != nil && project.TargetDate != nil && *project.StartDate > *project.TargetDate {
+		return errors.New("Project start date must be on or before the target date")
 	}
 	if project.Phase != nil && !slices.Contains([]string{"planned", "active", "completed"}, *project.Phase) {
 		return errors.New("Project phase must be planned, active, or completed")

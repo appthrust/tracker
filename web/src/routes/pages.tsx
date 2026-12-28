@@ -10,13 +10,14 @@ import { HomePage } from '../features/home/home-page'
 import { IssuePage } from '../features/issues/issue-detail'
 import { EpicsPage } from '../features/issues/epics-page'
 import { IssuesPage } from '../features/issues/issues-page'
+import { ProjectDocumentsPage } from '../features/projects/project-documents'
 import { ProjectsPage, ProjectPage } from '../features/projects/projects-page'
 import { TeamsPage, TeamPage } from '../features/teams/teams-page'
 import { ReportPage } from '../features/report/report-page'
 import { SettingsPage, type SettingsTab } from '../features/settings/settings-page'
 import { SprintPage } from '../features/sprints/sprint-page'
 import { SprintsPage } from '../features/sprints/sprints-page'
-import { legacyListTarget, paths, validateListSearch } from './paths'
+import { legacyListTarget, paths, validateListSearch, validatePortfolioSearch } from './paths'
 import { notFoundOn404, rootRoute } from './root'
 
 export const homeRoute = createRoute({
@@ -30,7 +31,29 @@ export const homeRoute = createRoute({
   component: HomePage,
 })
 
-const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects', component: ProjectsPage })
+const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects', validateSearch: validatePortfolioSearch, component: ProjectsPage })
+const timelineRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/timeline',
+  validateSearch: validatePortfolioSearch,
+  component: () => <ProjectsPage timeline />,
+})
+const documentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$projectId/documents',
+  component: function DocumentsRoute() {
+    const { projectId } = documentsRoute.useParams()
+    return <ProjectDocumentsPage key={projectId} projectId={projectId} documentId={undefined} />
+  },
+})
+const documentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$projectId/documents/$documentId',
+  component: function DocumentRoute() {
+    const { projectId, documentId } = documentRoute.useParams()
+    return <ProjectDocumentsPage key={`${projectId}:${documentId}`} projectId={projectId} documentId={documentId} />
+  },
+})
 const projectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects/$projectId',
@@ -197,7 +220,10 @@ const settingsTab = (tab: SettingsTab) =>
 export const routeTree = rootRoute.addChildren([
   homeRoute,
   projectsRoute,
+  timelineRoute,
   projectRoute,
+  documentsRoute,
+  documentRoute,
   teamsRoute,
   teamRoute,
   listRoute,

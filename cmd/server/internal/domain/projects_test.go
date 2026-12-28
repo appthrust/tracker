@@ -37,17 +37,23 @@ func TestValidateProjectDelivery(t *testing.T) {
 		require.Error(t, ValidateProject(invalid))
 	}
 	for _, date := range []string{"0001-01-01", "2000-02-29", "2024-02-29", "9999-12-31"} {
-		project.TargetDate = &date
+		project.StartDate, project.TargetDate = &date, &date
 		require.NoError(t, ValidateProject(project), date)
 	}
 	for _, date := range []string{
 		"", "0000-01-01", "10000-01-01", "1900-02-29", "2025-02-29", "2026-04-31", "2026-13-01",
 		"2026-1-01", "2026-01-1", "2026-01-01T00:00:00Z", " 2026-01-01",
 	} {
-		project.TargetDate = &date
-		require.Error(t, ValidateProject(project), date)
+		project.StartDate, project.TargetDate = &date, nil
+		require.Error(t, ValidateProject(project), "start date %q", date)
+		project.StartDate, project.TargetDate = nil, &date
+		require.Error(t, ValidateProject(project), "target date %q", date)
 	}
-	project.TargetDate = nil
+	project.StartDate, project.TargetDate = new("2028-03-01"), new("2028-02-29")
+	require.Error(t, ValidateProject(project))
+	project.StartDate, project.TargetDate = project.TargetDate, project.StartDate
+	require.NoError(t, ValidateProject(project))
+	project.StartDate, project.TargetDate = nil, nil
 	for _, phase := range []string{"planned", "active", "completed"} {
 		project.Phase = &phase
 		require.NoError(t, ValidateProject(project), phase)

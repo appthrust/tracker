@@ -51,6 +51,33 @@ describe('tracker API client', () => {
     expect(issueSearch({ filter: {} })).toBe('')
   })
 
+  test('retrying a document creation after a lost response does not create another copy', async () => {
+    const { api } = mockApi()
+    const project = await api.projects.create({ name: 'Launch' })
+    const input = { title: 'Protocol', kind: 'decision' as const, body: 'Keep history.' }
+    const first = await api.projects.createDocument(project.id, input, 'save-1')
+    expect(await api.projects.createDocument(project.id, input, 'save-1')).toEqual(first)
+    expect((await api.projects.documents(project.id)).map((doc) => doc.id)).toEqual([first.id])
+    expect((await rejection(api.projects.createDocument(project.id, { ...input, title: 'Different' }, 'save-1'))).status).toBe(409)
+  })
+
+  test('an older document snapshot cannot overwrite a newer decision, including after restoring old text', async () => {
+    const { api } = mockApi()
+    const { id } = await api.projects.create({ name: 'Sharing plans' })
+    const first = await api.projects.createDocument(id, { title: 'Rollout', body: 'Private beta', kind: 'design' })
+    const second = await api.projects.updateDocument(id, first.id, { expectedRevision: first.revision, body: 'Staged release', kind: 'decision' })
+    const older = await api.projects.revision(id, first.id, first.revision)
+    const restored = await api.projects.updateDocument(id, first.id, { expectedRevision: second.revision, body: older.body, kind: older.kind })
+    expect(restored.revision).toBe(3)
+    const stale = await rejection(api.projects.updateDocument(id, first.id, { expectedRevision: first.revision, body: 'Stale edit' }))
+    expect(stale.status).toBe(409)
+    expect(await api.projects.document(id, first.id)).toMatchObject({ revision: 3, body: first.body, kind: 'design' })
+    const oldPage = await api.projects.revisions(id, first.id, restored.revision)
+    expect(oldPage.items.map((entry) => entry.revision)).toEqual([2, 1])
+    expect(oldPage.items.every((entry) => !('body' in entry))).toBe(true)
+    expect(await api.projects.revision(id, first.id, second.revision)).toMatchObject({ body: 'Staged release', kind: 'decision' })
+  })
+
   test('a scoped tree keeps out-of-project headers, counts sub-tasks, and separates direct work from story work', async () => {
     const { api } = mockApi()
     const project = await api.projects.create({ name: 'Scoped tree', color: 'blue' })

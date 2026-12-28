@@ -1,14 +1,17 @@
 import { expect, test } from 'bun:test'
 import type { Filter, Project, View } from '../../api/tracker'
 import {
+  changePortfolioSearch,
   isHistoryBehind,
   isPastTarget,
   matchesProject,
   NO_PROJECT_FILTER,
   orderProjects,
+  portfolioFilter,
   projectChanges,
   projectViews,
   readProjects,
+  startsAfterTarget,
   teamProjects,
   type ProjectDraft,
   type ProjectFilter,
@@ -20,7 +23,9 @@ const project = (id: string, extra: Partial<Project> = {}): Project => ({
   name: id,
   description: '',
   outcome: '',
+  startDate: null,
   targetDate: null,
+  documentCount: 0,
   phase: null,
   lead: null,
   teamIds: [],
@@ -40,6 +45,7 @@ const draftOf = (source: ProjectSummary, extra: Partial<ProjectDraft> = {}): Pro
   outcome: source.outcome,
   description: source.description,
   color: source.color,
+  startDate: source.startDate ?? '',
   targetDate: source.targetDate ?? '',
   phase: source.phase ?? '',
   leadSub: source.lead?.sub ?? null,
@@ -53,6 +59,22 @@ test('an edit sends only what changed, and clears a date or phase with null', ()
   expect(projectChanges(original, draftOf(original))).toEqual({})
   expect(projectChanges(original, draftOf(original, { outcome: '', targetDate: '', phase: '' }))).toEqual({ outcome: '', targetDate: null, phase: null })
   expect(projectChanges(original, draftOf(original, { name: ' Renamed ', outcome: 'Faster setup ' }))).toEqual({ name: 'Renamed' })
+})
+
+test('each date is sent on its own: omitted while untouched, null when cleared', () => {
+  const original = project('p', { startDate: '2028-02-29', targetDate: '2028-03-31' })
+  expect(projectChanges(original, draftOf(original))).toEqual({})
+  expect(projectChanges(original, draftOf(original, { startDate: '' }))).toEqual({ startDate: null })
+  expect(projectChanges(original, draftOf(original, { targetDate: '' }))).toEqual({ targetDate: null })
+  expect(projectChanges(project('q'), draftOf(project('q'), { startDate: '2028-02-29' }))).toEqual({ startDate: '2028-02-29' })
+})
+
+test('a start after the target is refused only when both are set', () => {
+  expect(startsAfterTarget('2028-03-01', '2028-02-29')).toBe(true)
+  expect(startsAfterTarget('0999-12-31', '1000-01-01')).toBe(false)
+  expect(startsAfterTarget('2028-02-29', '2028-02-29')).toBe(false)
+  expect(startsAfterTarget('2028-03-01', '')).toBe(false)
+  expect(startsAfterTarget('', '2028-02-29')).toBe(false)
 })
 
 test('an edit sends the lead and teams only when they changed, and clears them explicitly', () => {
@@ -79,6 +101,17 @@ test('team and health filters combine, and "none" means unset only', () => {
   expect(matching(projects, { query: 'lovelace' })).toEqual(['web'])
 })
 
+test('the URL carries the filters both ways and leaves defaults out', () => {
+  const search = changePortfolioSearch({ scale: 'week' }, { phase: 'active', team: 'none', health: 'at_risk', q: '公開 & 1' })
+  expect(search).toEqual({ scale: 'week', phase: 'active', team: 'none', health: 'at_risk', q: '公開 & 1' })
+  expect(portfolioFilter(search)).toEqual({ phase: 'active', team: 'none', health: 'at_risk', query: '公開 & 1' })
+  expect(changePortfolioSearch(search, { phase: 'all', team: 'all', health: 'all', q: '' })).toEqual({ scale: 'week' })
+  // "all" is a choice in the lists but an ordinary word in the search.
+  expect(changePortfolioSearch({}, { q: 'all' })).toEqual({ q: 'all' })
+  expect(portfolioFilter({})).toEqual(NO_PROJECT_FILTER)
+  expect(portfolioFilter({ phase: 'paused', health: 'fine' })).toEqual(NO_PROJECT_FILTER)
+})
+
 test('a team lists only the projects that name it, archived ones last', () => {
   const projects = [project('old', { teamIds: ['web'], archived: true, phase: 'active' }), project('other', { teamIds: ['ops'] }), project('done', { teamIds: ['web'], phase: 'completed' }), project('now', { teamIds: ['ops', 'web'], phase: 'active' })]
   expect(teamProjects(projects, 'web').map(({ id }) => id)).toEqual(['now', 'done', 'old'])
@@ -94,9 +127,9 @@ test('the loaded history is behind only when the project names a later report', 
 })
 
 test('a project from a server without the delivery fields reads as unset, with progress unknown rather than zero', () => {
-  const { outcome: _outcome, targetDate: _targetDate, phase: _phase, progress: _progress, lead: _lead, teamIds: _teamIds, health: _health, lastUpdateAt: _lastUpdateAt, ...older } = project('older')
+  const { outcome: _outcome, startDate: _startDate, targetDate: _targetDate, documentCount: _documentCount, phase: _phase, progress: _progress, lead: _lead, teamIds: _teamIds, health: _health, lastUpdateAt: _lastUpdateAt, ...older } = project('older')
   const [read] = readProjects([older])
-  expect(read).toMatchObject({ outcome: '', targetDate: null, phase: null, progress: null, lead: null, teamIds: [], health: null, lastUpdateAt: null })
+  expect(read).toMatchObject({ outcome: '', startDate: null, targetDate: null, documentCount: 0, phase: null, progress: null, lead: null, teamIds: [], health: null, lastUpdateAt: null })
   expect(matching([read!], { phase: 'none', team: 'none', health: 'none', query: 'older' })).toEqual(['older'])
   expect(projectChanges(read!, draftOf(read!, { name: 'Renamed' }))).toEqual({ name: 'Renamed' })
 })

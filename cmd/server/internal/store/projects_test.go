@@ -168,9 +168,11 @@ func TestProjectDeliveryAndScopedProgress(t *testing.T) {
 	actor := domain.Actor{Person: domain.Person{Sub: "alex", Name: "Alex"}, Role: "Admin"}
 	require.NoError(t, db.InWorkspace(t.Context(), "delivery", true, func(tx *Tx) error {
 		project, err := tx.CreateProject(ProjectCreate{
-			Name: "Launch", Outcome: "Self-service onboarding", TargetDate: new("0001-01-01"), Phase: new("planned"),
+			Name: "Launch", Outcome: "Self-service onboarding", Phase: new("planned"),
+			StartDate: new("0001-01-01"), TargetDate: new("0001-01-01"),
 		}, actor)
 		require.NoError(t, err)
+		require.Equal(t, new("0001-01-01"), project.StartDate)
 		require.Equal(t, new("0001-01-01"), project.TargetDate)
 		require.Equal(t, new("planned"), project.Phase)
 		require.Equal(t, domain.Progress{}, project.Progress)
@@ -201,6 +203,7 @@ func TestProjectDeliveryAndScopedProgress(t *testing.T) {
 		project, err = tx.PatchProject(project.ID, ProjectPatch{TargetDate: field("9999-12-31"), Phase: field("completed")}, actor)
 		require.NoError(t, err)
 		require.Equal(t, "Self-service onboarding", project.Outcome)
+		require.Equal(t, new("0001-01-01"), project.StartDate)
 		require.Equal(t, new("9999-12-31"), project.TargetDate)
 		require.Equal(t, new("completed"), project.Phase)
 		require.False(t, project.Archived)
@@ -214,12 +217,47 @@ func TestProjectDeliveryAndScopedProgress(t *testing.T) {
 		require.Equal(t, domain.Progress{Total: 1, Completed: 1, Points: domain.ProgressPoints{Total: 2, Completed: 2}}, list[1].Progress)
 
 		clear := Field[string]{Present: true}
-		cleared, err := tx.PatchProject(project.ID, ProjectPatch{Outcome: new(""), TargetDate: clear, Phase: clear}, actor)
+		cleared, err := tx.PatchProject(project.ID, ProjectPatch{Outcome: new(""), StartDate: clear, TargetDate: clear, Phase: clear}, actor)
 		require.NoError(t, err)
 		require.Empty(t, cleared.Outcome)
+		require.Nil(t, cleared.StartDate)
 		require.Nil(t, cleared.TargetDate)
 		require.Nil(t, cleared.Phase)
 		require.Equal(t, project.Progress, cleared.Progress)
+		return nil
+	}))
+}
+
+func TestProjectDateConstraints(t *testing.T) {
+	db, _ := testutil.Database(t, Open)
+	require.NoError(t, db.EnsureWorkspace(t.Context(), "dates"))
+	actor := domain.Actor{Person: domain.Person{Sub: "alex", Name: "Alex"}}
+	require.NoError(t, db.InWorkspace(t.Context(), "dates", true, func(tx *Tx) error {
+		project, err := tx.CreateProject(ProjectCreate{Name: "Launch", StartDate: new("9999-12-31")}, actor)
+		require.NoError(t, err)
+		require.Equal(t, new("9999-12-31"), project.StartDate)
+		require.Nil(t, project.TargetDate)
+		_, err = tx.PatchProject(project.ID, ProjectPatch{TargetDate: field("9999-12-30")}, actor)
+		var invalid *httpx.Error
+		require.ErrorAs(t, err, &invalid)
+		require.Equal(t, 400, invalid.Status)
+
+		// Direct writes must enforce the same bounds even without a target.
+		for _, dates := range []struct {
+			start  string
+			target *string
+		}{
+			{"0001-01-01 BC", nil}, {"10000-01-01", nil}, {"2028-03-01", new("2028-02-29")},
+		} {
+			err := tx.ResponseAttempt(func() error {
+				return tx.Exec(`UPDATE tracker_project SET start_date=$2,target_date=$3 WHERE id=$1`, project.ID, dates.start, dates.target)
+			})
+			require.ErrorAs(t, err, &invalid)
+			require.Equal(t, 400, invalid.Status)
+		}
+		got, err := tx.Project(project.ID)
+		require.NoError(t, err)
+		require.Equal(t, project, got)
 		return nil
 	}))
 }
