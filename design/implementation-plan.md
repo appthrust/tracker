@@ -4,6 +4,15 @@ Design: [README.md](./README.md). Repository: `appthrust/tracker` (new,
 private until first publication like the other first-party apps). No
 `appthrust/platform` change is required.
 
+## Shared responsibility
+
+[Teams](API.md#teams) adds a single optional ownership dimension to issues.
+It does not change the workspace access model. The server owns membership
+and issue validation, the Team screens own self-service and shared queues,
+and the existing issue forms own assignment. The primary integrates routes,
+scope, API client, common queries, OpenAPI, development fixtures and browser
+verification. Server, Team screens and issue controls have separate owners.
+
 ## Outcome-oriented projects
 
 Reuse the existing project and issue identities; do not split or move any

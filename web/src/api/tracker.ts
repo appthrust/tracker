@@ -119,6 +119,19 @@ export type StatusCategory = 'backlog' | 'unstarted' | 'started' | 'completed' |
 export type Status = { id: string; name: string; category: StatusCategory; position: number; color: string }
 export type LabelColor = 'gray' | 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'indigo' | 'purple' | 'pink'
 export type Label = { id: string; name: string; color: LabelColor }
+export type Team = {
+  id: string
+  name: string
+  description: string
+  creatorSub: string
+  archived: boolean
+  joined: boolean
+  memberCount: number
+  openIssueCount: number
+}
+export type CreateTeamInput = { name: string; description?: string }
+export type UpdateTeamInput = Partial<CreateTeamInput> & { archived?: boolean }
+
 export type ProjectPhase = 'planned' | 'active' | 'completed'
 /** The outcome and delivery plan are independent of membership, hierarchy and archiving. */
 export type Project = {
@@ -211,6 +224,8 @@ export type Issue = {
   activeRun: Run | null
   openRequestCount: number
   labelIds: string[]
+  /** The team responsible for the issue, separate from any individual assignment. */
+  teamId: string | null
   /** The tracker project, or null for "no project". */
   projectId: string | null
   parent: IssueRef | null
@@ -258,6 +273,7 @@ export type ActivityField =
   | 'attachment'
   | 'deleted'
   | 'project'
+  | 'team'
   | 'estimate'
   | 'sprint'
   | 'delegator'
@@ -284,6 +300,8 @@ export type Filter = {
   surface?: Surface[]
   /** An issue id or `none`. */
   parent?: string
+  /** Team ids or `none` for issues without a team. */
+  team?: string[]
   /** Project ids, or `none` for issues without a project. */
   project?: string[]
   /** The issue's derived `epic` is one of these ids, or `none` for issues without one. */
@@ -323,6 +341,7 @@ export type CreateIssueInput = {
   parentId?: string
   dueOn?: string
   report?: Report
+  teamId?: string | null
   projectId?: string
   estimate?: Size
   sprintId?: string
@@ -339,6 +358,7 @@ export type UpdateIssueInput = Partial<{
   blocks: string[]
   dueOn: string | null
   report: Report | null
+  teamId: string | null
   /** null clears the project. */
   projectId: string | null
   /** null clears. */
@@ -411,6 +431,13 @@ export interface TrackerApi {
     create(input: { name: string; color: LabelColor }): Promise<Label>
     update(id: string, input: { name?: string; color?: LabelColor }): Promise<Label>
     remove(id: string): Promise<void>
+  }
+  teams: {
+    list(): Promise<Team[]>
+    members(id: string): Promise<Person[]>
+    create(input: CreateTeamInput): Promise<Team>
+    update(id: string, input: UpdateTeamInput): Promise<Team>
+    membership(id: string, joined: boolean): Promise<Team>
   }
   projects: {
     /** Ordered by name; archived ones only with `includeArchived`. */
@@ -584,6 +611,13 @@ export function createTrackerApi(fetcher: Fetcher = (input, init) => fetch(input
       create: (input) => send<Label>('POST', '/labels', input),
       update: (labelId, input) => send<Label>('PATCH', `/labels/${id(labelId)}`, input),
       remove: (labelId) => send<void>('DELETE', `/labels/${id(labelId)}`),
+    },
+    teams: {
+      list: () => list<Team>('/teams'),
+      members: (teamId) => list<Person>(`/teams/${id(teamId)}/members`),
+      create: (input) => send<Team>('POST', '/teams', input),
+      update: (teamId, input) => send<Team>('PATCH', `/teams/${id(teamId)}`, input),
+      membership: (teamId, joined) => send<Team>('PUT', `/teams/${id(teamId)}/membership`, { joined }),
     },
     projects: {
       list: (options) => list<Project>(`/projects${options?.includeArchived ? '?includeArchived=true' : ''}`),

@@ -150,6 +150,49 @@ a person badge appears, with lazy images, name alt text, and initials on missing
 URLs or image errors. The local mock gives Alex a PNG avatar; the other people
 exercise the no-avatar fallback.
 
+## Teams
+
+A Team is the group responsible for work, not a permission boundary and
+not the platform's Project Team. A workspace member may join multiple
+teams. A team can work on many projects; several teams can work on the
+same outcome. An issue has at most one responsible team, independently of
+its personal assignee, its project and its hierarchy. Existing issues
+remain unassigned to a team. No access grant, external invitation or
+role change is implied by creating, joining or leaving a team.
+
+```ts
+type Team = {
+  id: string; name: string; description: string; creatorSub: string
+  archived: boolean; joined: boolean; memberCount: number; openIssueCount: number
+}
+```
+
+Workspace-local IDs are ULIDs. Names are trimmed, unique within the
+workspace, 1–60 characters; description is at most 4096 UTF-8 bytes.
+`joined` describes the caller. Open counts exclude deleted, canceled and
+completed issues, including containers under the same rule as projects.
+
+| Route | Result |
+| --- | --- |
+| `GET /teams` | `{items: Team[]}` by name, including archived |
+| `GET /teams/{id}/members` | `{items: Person[]}` with member subject and display name, sorted by name then subject |
+| `POST /teams` | `{name, description?}` → Team 201, creator joins atomically |
+| `PATCH /teams/{id}` | `{name?, description?, archived?}` → Team 200; creator or workspace Admin |
+| `PUT /teams/{id}/membership` | `{joined: boolean}` → Team 200, idempotent self-service only |
+
+Reads use normal workspace read access. Team creation, management and
+membership require a signed-in human (no access keys or agents). Archive
+keeps membership and references; it blocks joining and new assignments,
+but not leaving, clearing a team, or editing unrelated fields. No deletion.
+Management does not extend beyond the team metadata.
+
+`Issue` and `IssueSummary` include `teamId: string | null`. `IssueCreate`
+and `IssuePatch` accept optional `teamId`; explicit null clears it. Use
+normal issue edit rules and record changes as `Activity.field = "team"`,
+IDs or null. `Filter.team` selects team IDs or `"none"` with OR semantics
+inside the facet, AND with all others across lists, groups and saved views.
+Choosing a team is never a delegation to an individual or an agent.
+
 ## Projects (v0.2)
 
 A project groups work toward an outcome, with an optional target date. It

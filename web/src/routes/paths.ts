@@ -18,6 +18,8 @@ export const paths = {
   home: '/',
   /** Every issue, as a list. */
   issues: '/issues',
+  teams: '/teams',
+  team: (teamId: string) => `/teams/${encodeURIComponent(teamId)}`,
   projects: '/projects',
   project: (projectId: string) => `/projects/${encodeURIComponent(projectId)}`,
   board: '/board',
