@@ -119,13 +119,18 @@ export type StatusCategory = 'backlog' | 'unstarted' | 'started' | 'completed' |
 export type Status = { id: string; name: string; category: StatusCategory; position: number; color: string }
 export type LabelColor = 'gray' | 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'indigo' | 'purple' | 'pink'
 export type Label = { id: string; name: string; color: LabelColor }
-/** A workspace-internal grouping of issues (product area, workstream); unrelated to the AppThrust Project the app runs in. */
+export type ProjectPhase = 'planned' | 'active' | 'completed'
+/** The outcome and delivery plan are independent of membership, hierarchy and archiving. */
 export type Project = {
   id: string
   /** 1–60 characters, unique per workspace. */
   name: string
   /** ≤ 4096 bytes. */
   description: string
+  outcome: string
+  targetDate: string | null
+  phase: ProjectPhase | null
+  progress: Progress
   color: LabelColor
   archived: boolean
   /** Non-deleted issues in the project. */
@@ -348,9 +353,9 @@ export type UpdateIssueInput = Partial<{
 export type CreateViewInput = { name: string; layout?: ViewLayout; groupBy?: GroupBy; filter?: Filter; sort?: Sort; shared?: boolean }
 export type UpdateViewInput = Partial<CreateViewInput>
 export type IssueListParams = { filter?: Filter; sort?: Sort; cursor?: string | null; limit?: number }
-export type CreateProjectInput = { name: string; description?: string; color?: LabelColor }
+export type CreateProjectInput = { name: string; description?: string; color?: LabelColor; outcome?: string; targetDate?: string | null; phase?: ProjectPhase | null }
 /** `archived` is Admin only. */
-export type UpdateProjectInput = Partial<{ name: string; description: string; color: LabelColor; archived: boolean }>
+export type UpdateProjectInput = Partial<CreateProjectInput> & { archived?: boolean }
 
 /**
  * Non-2xx tracker response. `code` is the server's stable snake_case error.

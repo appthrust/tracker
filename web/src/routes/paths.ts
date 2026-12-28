@@ -18,6 +18,8 @@ export const paths = {
   home: '/',
   /** Every issue, as a list. */
   issues: '/issues',
+  projects: '/projects',
+  project: (projectId: string) => `/projects/${encodeURIComponent(projectId)}`,
   board: '/board',
   /** Built-in "Reported by me" view (issues-page.tsx `REPORTED_VIEW`); not a stored View. */
   reported: '/reported',

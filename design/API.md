@@ -152,14 +152,34 @@ exercise the no-avatar fallback.
 
 ## Projects (v0.2)
 
-A project groups issues inside the workspace (product area or workstream, e.g.
-"Dashboard", "Builder Console"). It is a tracker concept, unrelated to the
-AppThrust Project the app is installed in. An issue belongs to at most one
-project; `null` means "no project".
+A project groups work toward an outcome, with an optional target date. It
+is unrelated to the AppThrust Project the app is installed in. An issue
+belongs to at most one project; `null` means "no project". Project membership
+is independent of the parent link. An epic describes a development theme,
+a story expresses a user's goal, and the work items describe specific tasks,
+bugs or features. A saved view selects issues; it never owns or moves them.
+
+### Outcome and delivery
+
+The existing Project resource and write routes gain three optional inputs:
+`outcome` (plain text, at most 1024 UTF-8 bytes, empty string clears),
+`targetDate` (calendar date `YYYY-MM-DD`, years 0001–9999, null clears), and
+`phase` (`planned`, `active`, `completed`, or null to clear). Omitted PATCH
+fields stay unchanged. Legacy projects and name-only creation default to
+`""`, `null`, `null` respectively. A phase is a human decision, independent
+of archiving and of issue status. Setting one never moves or closes issues.
+
+`progress` uses the existing Progress shape. It counts only non-deleted
+work items assigned directly to this project (not epic/story containers,
+not canceled, not work assigned to other projects under the same epic).
+Points follow the existing size weights. The older issue counters retain
+their original definitions. The same projection serves list, detail and writes.
 
 ```ts
 type Project = {
   id: string; name: string /* 1–60, unique per workspace */; description: string /* ≤ 4096 bytes */
+  outcome: string; targetDate: string | null; phase: 'planned' | 'active' | 'completed' | null
+  progress: Progress
   color: string /* same palette as Label */; archived: boolean
   issueCount: number /* not deleted */; openIssueCount: number /* status category not completed/canceled */
   createdAt: string; updatedAt: string
@@ -178,9 +198,9 @@ Changes to existing shapes:
 | Method & path | Body → Response | Authz |
 | --- | --- | --- |
 | `GET /projects?includeArchived=true` | → `{ items: Project[] }` ordered by name; archived omitted unless requested | any |
-| `POST /projects` | `{ name, description?, color? }` → `Project` 201; duplicate name → 409 | any |
+| `POST /projects` | `{ name, description?, color?, outcome?, targetDate?, phase? }` → `Project` 201; duplicate name → 409 | any |
 | `GET /projects/{id}` | → `Project` | any |
-| `PATCH /projects/{id}` | `{ name?, description?, color?, archived? }` → `Project` | any; `archived` Admin |
+| `PATCH /projects/{id}` | `{ name?, description?, color?, archived?, outcome?, targetDate?, phase? }` → `Project` | any; `archived` Admin |
 | `DELETE /projects/{id}` | 204; 409 `conflict` when any (non-deleted) issue references it — archive instead | Admin |
 
 Fixture addition (dev seed and SPA mock): 3 projects `Dashboard` (blue),

@@ -4,6 +4,19 @@ Design: [README.md](./README.md). Repository: `appthrust/tracker` (new,
 private until first publication like the other first-party apps). No
 `appthrust/platform` change is required.
 
+## Outcome-oriented projects
+
+Reuse the existing project and issue identities; do not split or move any
+existing work automatically. The [delivery contract](API.md#outcome-and-delivery)
+and `web/src/api/tracker.ts` define the shared read model.
+
+- Store/API (deep-worker): additive migration, validation, scoped progress,
+  OpenAPI and database tests, preserving archive and deletion permissions.
+- Project surfaces (designer): `/projects` and `/projects/$projectId`,
+  create/edit forms and scoped links to themes, stories, work and saved views.
+- Integration (primary): routes, navigation, issue authoring and view semantics,
+  development server parity, migration and browser verification.
+
 ## Focused browsing
 
 The shared read contract is [Scalable issue browsing](API.md#scalable-issue-browsing)
