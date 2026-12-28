@@ -133,6 +133,13 @@ export type CreateTeamInput = { name: string; description?: string }
 export type UpdateTeamInput = Partial<CreateTeamInput> & { archived?: boolean }
 
 export type ProjectPhase = 'planned' | 'active' | 'completed'
+export type ProjectHealth = 'on_track' | 'at_risk' | 'off_track'
+export type ProjectUpdate = { id: string; projectId: string; author: Person; health: ProjectHealth; body: string; createdAt: string }
+export type ProjectUpdatePage = { items: ProjectUpdate[]; nextCursor: string | null }
+export type CreateProjectUpdate = Pick<ProjectUpdate, 'health' | 'body'>
+export type Milestone = { id: string; projectId: string; name: string; description: string; targetDate: string | null; progress: Progress; issueCount: number }
+export type CreateMilestoneInput = { name: string; description?: string; targetDate?: string | null }
+export type UpdateMilestoneInput = Partial<CreateMilestoneInput>
 /** The outcome and delivery plan are independent of membership, hierarchy and archiving. */
 export type Project = {
   id: string
@@ -143,6 +150,10 @@ export type Project = {
   outcome: string
   targetDate: string | null
   phase: ProjectPhase | null
+  lead: Person | null
+  teamIds: string[]
+  health: ProjectHealth | null
+  lastUpdateAt: string | null
   progress: Progress
   color: LabelColor
   archived: boolean
@@ -226,6 +237,7 @@ export type Issue = {
   labelIds: string[]
   /** The team responsible for the issue, separate from any individual assignment. */
   teamId: string | null
+  milestoneId: string | null
   /** The tracker project, or null for "no project". */
   projectId: string | null
   parent: IssueRef | null
@@ -274,6 +286,7 @@ export type ActivityField =
   | 'deleted'
   | 'project'
   | 'team'
+  | 'milestone'
   | 'estimate'
   | 'sprint'
   | 'delegator'
@@ -302,6 +315,7 @@ export type Filter = {
   parent?: string
   /** Team ids or `none` for issues without a team. */
   team?: string[]
+  milestone?: string[]
   /** Project ids, or `none` for issues without a project. */
   project?: string[]
   /** The issue's derived `epic` is one of these ids, or `none` for issues without one. */
@@ -342,6 +356,7 @@ export type CreateIssueInput = {
   dueOn?: string
   report?: Report
   teamId?: string | null
+  milestoneId?: string | null
   projectId?: string
   estimate?: Size
   sprintId?: string
@@ -359,6 +374,7 @@ export type UpdateIssueInput = Partial<{
   dueOn: string | null
   report: Report | null
   teamId: string | null
+  milestoneId: string | null
   /** null clears the project. */
   projectId: string | null
   /** null clears. */
@@ -373,7 +389,16 @@ export type UpdateIssueInput = Partial<{
 export type CreateViewInput = { name: string; layout?: ViewLayout; groupBy?: GroupBy; filter?: Filter; sort?: Sort; shared?: boolean }
 export type UpdateViewInput = Partial<CreateViewInput>
 export type IssueListParams = { filter?: Filter; sort?: Sort; cursor?: string | null; limit?: number }
-export type CreateProjectInput = { name: string; description?: string; color?: LabelColor; outcome?: string; targetDate?: string | null; phase?: ProjectPhase | null }
+export type CreateProjectInput = {
+  name: string
+  description?: string
+  color?: LabelColor
+  outcome?: string
+  targetDate?: string | null
+  phase?: ProjectPhase | null
+  leadSub?: string | null
+  teamIds?: string[]
+}
 /** `archived` is Admin only. */
 export type UpdateProjectInput = Partial<CreateProjectInput> & { archived?: boolean }
 
@@ -445,6 +470,12 @@ export interface TrackerApi {
     get(id: string): Promise<Project>
     create(input: CreateProjectInput): Promise<Project>
     update(id: string, input: UpdateProjectInput): Promise<Project>
+    updates(projectId: string, cursor?: string | null, limit?: number): Promise<ProjectUpdatePage>
+    postUpdate(projectId: string, input: CreateProjectUpdate): Promise<ProjectUpdate>
+    milestones(projectId: string): Promise<Milestone[]>
+    createMilestone(projectId: string, input: CreateMilestoneInput): Promise<Milestone>
+    updateMilestone(projectId: string, milestoneId: string, input: UpdateMilestoneInput): Promise<Milestone>
+    removeMilestone(projectId: string, milestoneId: string): Promise<void>
     /** 409 `conflict` while any issue references the project. */
     remove(id: string): Promise<void>
   }
@@ -624,6 +655,18 @@ export function createTrackerApi(fetcher: Fetcher = (input, init) => fetch(input
       get: (projectId) => send<Project>('GET', `/projects/${id(projectId)}`),
       create: (input) => send<Project>('POST', '/projects', input),
       update: (projectId, input) => send<Project>('PATCH', `/projects/${id(projectId)}`, input),
+      updates: (projectId, cursor, limit) => {
+        const query = new URLSearchParams()
+        if (cursor) query.set('cursor', cursor)
+        if (limit !== undefined) query.set('limit', String(limit))
+        const suffix = query.size ? `?${query}` : ''
+        return send<ProjectUpdatePage>('GET', `/projects/${id(projectId)}/updates${suffix}`)
+      },
+      postUpdate: (projectId, input) => send<ProjectUpdate>('POST', `/projects/${id(projectId)}/updates`, input),
+      milestones: (projectId) => list<Milestone>(`/projects/${id(projectId)}/milestones`),
+      createMilestone: (projectId, input) => send<Milestone>('POST', `/projects/${id(projectId)}/milestones`, input),
+      updateMilestone: (projectId, milestoneId, input) => send<Milestone>('PATCH', `/projects/${id(projectId)}/milestones/${id(milestoneId)}`, input),
+      removeMilestone: (projectId, milestoneId) => send<void>('DELETE', `/projects/${id(projectId)}/milestones/${id(milestoneId)}`),
       remove: (projectId) => send<void>('DELETE', `/projects/${id(projectId)}`),
     },
     issues: {

@@ -202,6 +202,54 @@ is independent of the parent link. An epic describes a development theme,
 a story expresses a user's goal, and the work items describe specific tasks,
 bugs or features. A saved view selects issues; it never owns or moves them.
 
+### Project coordination
+
+These fields are independent of phase, issue membership, permissions and
+Team membership. Existing records start with no lead, teams, updates or
+milestones. Normal workspace/project read and edit rules apply. Human
+responsibility and health are not inferred from a date, issue or graph.
+An archived project may be read but cannot receive new reports, milestone
+edits or new assignments. Deleting a project with milestones or reports
+returns 409; archive it to keep history.
+
+- Project responses include `lead: Person | null`, `teamIds: string[]`
+  (unique, sorted by ID), `health: ProjectHealth | null` and
+  `lastUpdateAt: string | null` (UTC). `POST /projects` and `PATCH /projects/{id}`
+  accept `leadSub` (one person subject or null, same subject resolution as
+  issue assignment, never an agent) and `teamIds` (replacement set of
+  at most 50 distinct active workspace team IDs, `[]` clears). Previously
+  linked archived teams stay readable and removable. Omission preserves
+  a value on edit. Neither field changes the lead's or teams' permissions.
+- `GET /projects/{id}/updates?cursor=…&limit=…` → `{items: ProjectUpdate[],
+  nextCursor: string | null}` (newest first, 20 by default, 1–100;
+  opaque cursor). `POST /projects/{id}/updates` with `{health, body}`
+  → `ProjectUpdate` 201. `health` is `on_track`, `at_risk` or `off_track`;
+  `body` is required, nonblank Markdown (at most 8192 UTF-8 bytes). The
+  server records the actor and timestamp. Reports are append-only;
+  post another report to correct one. Latest health and date are read
+  from the same report as the history head, not from writable summary fields.
+- `GET /projects/{id}/milestones` → `{items: Milestone[]}`, ordered by
+  target date (undated last), then name and ID. `POST` on that path
+  creates one (201). `PATCH /projects/{id}/milestones/{milestoneId}`
+  edits fields (200). `DELETE` on the same path returns 204 only for an
+  empty milestone (409 while live issues refer to it). Name is trimmed,
+  1–100 characters, unique per project. Description defaults to empty
+  (4096 UTF-8 bytes maximum); optional `targetDate` follows Project rules.
+  Omitted PATCH fields are unchanged. Progress uses the Project formula.
+- `Issue`, `IssueSummary`, `IssueCreate`, `IssuePatch` include nullable
+  `milestoneId` (optional on writes). An issue can use one milestone
+  from its own active project. An implicit project change clears the old
+  milestone unless a valid replacement is sent in the same edit. Null
+  clears; log `milestone` activity with the IDs or null. Assignments do
+  not cascade to children. `Filter.milestone` accepts IDs and `none` with
+  the same semantics as `team`, including in grouped queries and saved views.
+
+```ts
+type ProjectHealth = 'on_track' | 'at_risk' | 'off_track'
+type ProjectUpdate = { id: string; projectId: string; author: Person; health: ProjectHealth; body: string; createdAt: string }
+type Milestone = { id: string; projectId: string; name: string; description: string; targetDate: string | null; progress: Progress; issueCount: number }
+```
+
 ### Outcome and delivery
 
 The existing Project resource and write routes gain three optional inputs:

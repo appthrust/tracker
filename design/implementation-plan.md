@@ -4,6 +4,27 @@ Design: [README.md](./README.md). Repository: `appthrust/tracker` (new,
 private until first publication like the other first-party apps). No
 `appthrust/platform` change is required.
 
+## Project coordination
+
+[Project coordination](API.md#project-coordination) extends the Project
+aggregate without changing Team membership or personal assignments. A
+report is the sole writer of its Health; milestone progress is derived
+from the same work statuses as Project progress. The team and lead links
+are intentional project choices, never inferred from issue history.
+
+- Ownership and reports (deep-worker): migration 020, Project store and
+  endpoints, history and latest snapshot, database and API tests.
+- Milestones (deep-worker): migration 021, milestone store and endpoints,
+  issue writes, projections, filters and tests.
+- Project ownership and health (designer): project properties, overview,
+  team participation and portfolio; compose and read reports.
+- Milestone surfaces (designer): milestone section, editing, filtering
+  and assignment in existing issue workflows.
+- Development API (deep-worker): implement matching rules in the existing
+  development server and its tests.
+- Primary: shared types and routes, API contract and OpenAPI, queries and
+  cache behavior, wiring and integrated checks. No live data changes.
+
 ## Shared responsibility
 
 [Teams](API.md#teams) adds a single optional ownership dimension to issues.

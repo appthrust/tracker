@@ -13,7 +13,7 @@ import type { IssueSummary, IssueType, Unit } from '../api/tracker'
 import { NO_PANEL_TABS, parsePanelTabs, serializePanelTabs, type PanelTabs } from '../model/panel-tabs'
 
 /** Defaults of the "new issue" dialog. `projectId` undefined = the project scope; null = no project. `parent` prefills the parent (an epic's "New story", a group's "+"); `sprintId` the sprint (a sprint section's "+", the sprint page). */
-export type NewIssueDefaults = { statusId?: string; projectId?: string | null; teamId?: string | null; type?: IssueType; parent?: IssueSummary; sprintId?: string }
+export type NewIssueDefaults = { statusId?: string; projectId?: string | null; teamId?: string | null; milestoneId?: string; type?: IssueType; parent?: IssueSummary; sprintId?: string }
 
 /** Where the command palette opens: its root, or straight at a pick for the targets (E opens the estimate). */
 export type PaletteStart = 'root' | 'estimate'
