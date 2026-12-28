@@ -84,7 +84,7 @@ export function TeamMembers({ team }: { team: Team }) {
   const listId = useId()
   const people = members.data
   return (
-    <section aria-labelledby={headingId}>
+    <section id="members" aria-labelledby={headingId}>
       <h2 id={headingId} className="mb-2 flex items-baseline gap-2 text-sm font-semibold text-stone-900">
         {t('tracker.teams.members')}
         {people ? <span className="text-xs font-normal text-stone-500 tabular-nums">{people.length}</span> : null}

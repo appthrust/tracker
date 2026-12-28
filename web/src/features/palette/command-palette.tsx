@@ -9,7 +9,7 @@
 // back, Escape closes.
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChartGantt, ChevronLeft, Circle, CircleDashed, Columns3, Diamond, FileText, FolderKanban, Hand, House, Inbox, Languages, List, Plus, Ruler, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Users, Zap } from 'lucide-react'
+import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChartGantt, ChevronLeft, Circle, CircleDashed, Columns3, Diamond, FileText, FolderKanban, Hand, House, Inbox, Languages, List, Plus, Ruler, Search, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Users, Zap } from 'lucide-react'
 import { Dialog as RDialog } from 'radix-ui'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { milestonesQuery } from '../../api/project-delivery'
@@ -19,6 +19,8 @@ import { setLanguage, useText } from '../../i18n'
 import { PRIORITIES } from '../../model/issues'
 import { SIZES, sprintChoiceProblem } from '../../model/sprints'
 import { listHref, paths } from '../../routes/paths'
+import type { TeamNavigation } from '../../routes/team-navigation'
+import { TeamMark } from '../teams/team-mark'
 import { cn, errorDetail, errorMessageId, Kbd, showToast, splitHref } from '../../ui'
 import { useBundling } from '../issues/hierarchy'
 import { assigneeEdit, assigneeValue, useSprintOptions, usePeopleOptions } from '../issues/properties'
@@ -28,15 +30,15 @@ import { ColorDot, PriorityIcon, StatusIcon, TypeIcon } from '../issues/visuals'
 import { SprintIcon } from '../sprints/sprint-ui'
 import { commandTargets, setUi, sharedProjectId, uiStore, useUi } from '../ui-state'
 
-type Page = 'root' | 'status' | 'priority' | 'assignee' | 'labels' | 'project' | 'team' | 'epic' | 'story' | 'estimate' | 'sprint' | 'milestone'
+type Page = 'root' | 'status' | 'priority' | 'assignee' | 'labels' | 'project' | 'team' | 'openTeam' | 'epic' | 'story' | 'estimate' | 'sprint' | 'milestone'
 type Command = { id: string; group: string; label: string; icon?: ReactNode; hint?: string; checked?: boolean; detail?: string; run: () => 'close' | 'stay' }
 
-export function CommandPalette() {
+export function CommandPalette({ navigation }: { navigation: TeamNavigation }) {
   const open = useUi((state) => state.palette)
-  return open ? <Palette /> : null
+  return open ? <Palette navigation={navigation} /> : null
 }
 
-function Palette() {
+function Palette({ navigation }: { navigation: TeamNavigation }) {
   const { t, language } = useText()
   const navigate = useNavigate()
   const { statuses, labels, views, projects, activeProjects, activeTeams, me } = useReference()
@@ -46,6 +48,7 @@ function Palette() {
   const [targetIds] = useState(() => commandTargets(uiStore.state).map((issue) => issue.id))
   const current = targetIds.map((id) => context.find((issue) => issue.id === id)).filter((issue): issue is IssueSummary => issue !== undefined)
   const [page, setPage] = useState<Page>(() => uiStore.state.paletteStart)
+  const title = t(page === 'openTeam' ? 'tracker.teams.search' : 'tracker.palette.title')
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const listId = useId()
@@ -227,6 +230,14 @@ function Palette() {
         }
       })
     }
+    // Opening a team never changes the responsible team on selected issues.
+    if (page === 'openTeam') {
+      const destination = t(({ issues: 'tracker.product', sprint: 'tracker.nav.currentSprint', projects: 'tracker.project.sidebar', home: 'tracker.nav.home' } as const)[navigation.area])
+      return activeTeams.map((team) => ({
+        id: `open-team-${team.id}`, group: title, label: team.name, icon: <TeamMark team={team} />,
+        detail: destination, checked: team.id === navigation.teamId, run: go(navigation.href(team.id)),
+      }))
+    }
     if (page === 'team') {
       return [null, ...activeTeams].map((team) => {
         const teamId = team?.id ?? null
@@ -319,9 +330,10 @@ function Palette() {
       { id: 'nav-new', group: nav, label: t('tracker.nav.newIssue'), icon: <Plus />, hint: 'C', run: () => (setUi({ newIssue: {} }), 'close') },
       { id: 'nav-home', group: nav, label: t('tracker.nav.home'), icon: <House />, run: go(paths.home) },
       { id: 'nav-teams', group: nav, label: t('tracker.team.plural'), icon: <Users />, run: go(paths.teams) },
+      { id: 'open-team', group: nav, label: t('tracker.teams.search'), icon: <Search />, hint: 'O T', run: () => { setPage('openTeam'); setQuery(''); setActive(0); return 'stay' } },
       { id: 'nav-projects', group: nav, label: t('tracker.project.sidebar'), icon: <FolderKanban />, run: go(paths.projects) },
       { id: 'nav-timeline', group: nav, label: t('tracker.nav.projectTimeline'), icon: <ChartGantt />, run: go(paths.timeline) },
-      ...activeTeams.map((team) => ({ id: `nav-team-${team.id}`, group: nav, label: team.name, icon: <Users />, run: go(paths.team(team.id)) })),
+      ...activeTeams.map((team) => ({ id: `nav-team-${team.id}`, group: nav, label: team.name, icon: <TeamMark team={team} />, run: go(navigation.href(team.id)) })),
       { id: 'nav-inbox', group: nav, label: t('tracker.palette.goInbox'), icon: <Inbox />, hint: 'G I', run: go(paths.inbox) },
       { id: 'nav-report', group: nav, label: t('tracker.nav.report'), icon: <Bug />, hint: '⇧R', run: go(paths.report) },
       { id: 'nav-issues', group: nav, label: t('tracker.nav.issues'), icon: <List />, run: go(paths.issues) },
@@ -371,6 +383,9 @@ function Palette() {
   })()
   const activeIndex = Math.min(active, Math.max(visible.length - 1, 0))
   useEffect(() => setActive(0), [needle, page])
+  useEffect(() => {
+    document.getElementById(`${listId}-${activeIndex}`)?.scrollIntoView({ block: 'nearest' })
+  }, [listId, activeIndex, page])
 
   const runCommand = (command: Command | undefined) => {
     if (!command) return
@@ -385,8 +400,8 @@ function Palette() {
           aria-describedby={undefined}
           className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-line bg-white shadow-2xl animate-pop-in focus:outline-none"
         >
-          <RDialog.Title className="sr-only">{t('tracker.palette.title')}</RDialog.Title>
-          {current.length > 0 ? (
+          <RDialog.Title className="sr-only">{title}</RDialog.Title>
+          {current.length > 0 && page !== 'openTeam' ? (
             <div className="flex items-center gap-2 border-b border-stone-100 px-4 pt-3 pb-2 text-xs text-stone-500">
               {page !== 'root' ? (
                 <button type="button" aria-label={t('tracker.palette.back')} onClick={() => setPage('root')} className="-ml-1 rounded p-0.5 hover:bg-stone-100 hover:text-stone-900">
@@ -404,10 +419,10 @@ function Palette() {
             aria-expanded
             aria-controls={listId}
             aria-autocomplete="list"
-            aria-label={t('tracker.palette.title')}
+            aria-label={title}
             aria-activedescendant={visible[activeIndex] ? `${listId}-${activeIndex}` : undefined}
             value={query}
-            placeholder={page === 'root' ? t('tracker.palette.placeholder') : t('tracker.palette.placeholderPick')}
+            placeholder={page === 'openTeam' ? title : page === 'root' ? t('tracker.palette.placeholder') : t('tracker.palette.placeholderPick')}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return
@@ -431,11 +446,11 @@ function Palette() {
             }}
             className="block h-12 w-full border-b border-line px-4 text-[15px] text-stone-900 placeholder:text-stone-400 focus:outline-none"
           />
-          <ul id={listId} role="listbox" aria-label={t('tracker.palette.title')} className="max-h-[50vh] overflow-y-auto p-1.5">
+          <ul id={listId} role="listbox" aria-label={title} className="max-h-[50vh] overflow-y-auto p-1.5">
             {visible.length === 0 ? <li className="px-3 py-6 text-center text-sm text-stone-500">{search.isFetching || milestones.isFetching ? t('tracker.common.loading') : t('tracker.palette.empty')}</li> : null}
             {visible.map((command, index) => (
               <li key={command.id} role="presentation">
-                {index === 0 || visible[index - 1]!.group !== command.group ? (
+                {page !== 'openTeam' && (index === 0 || visible[index - 1]!.group !== command.group) ? (
                   <p role="presentation" className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-stone-400">
                     {command.group}
                   </p>
@@ -462,6 +477,12 @@ function Palette() {
               </li>
             ))}
           </ul>
+          {page === 'openTeam' ? (
+            <div className="flex items-center gap-2 border-t border-line bg-canvas px-4 py-2.5 text-xs text-stone-500">
+              <Kbd>↑ ↓</Kbd>{t('tracker.teams.search')}
+              <Kbd className="ml-auto">Esc</Kbd>{t('tracker.common.close')}
+            </div>
+          ) : null}
         </RDialog.Content>
       </RDialog.Portal>
     </RDialog.Root>

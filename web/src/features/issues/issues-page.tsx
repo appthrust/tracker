@@ -19,7 +19,7 @@
 // screens, expand a member story to browse its work.
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Bot, Bug, Bookmark, Columns3, Hand, List, MoreHorizontal, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Bot, Bug, Bookmark, ChevronRight, Columns3, Hand, List, MoreHorizontal, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { issueGroupsQuery } from '../../api/issue-groups'
@@ -29,11 +29,13 @@ import type { Filter, GroupBy, IssueSummary, Sort, Sprint, View, ViewLayout } fr
 import { useText } from '../../i18n'
 import { compactFilter, isEmptyFilter } from '../../model/issues'
 import { BACKLOG } from '../../model/sprints'
-import { filterParam, paths, parseFilterParam, parseGroupParam, parseLayoutParam, parseSortParam, type ListSearch } from '../../routes/paths'
+import { filterParam, listHref, paths, parseFilterParam, parseGroupParam, parseLayoutParam, parseSortParam, type ListSearch } from '../../routes/paths'
 import { ActionError, Button, ConfirmDialog, EmptyState, HrefLink, Kbd, LinkButton, Loading, LoadFailed, useDocumentTitle, cn } from '../../ui'
 import { SprintIcon } from '../sprints/sprint-ui'
 import { isPlainShortcut, MOD_KEY, setUi, uiStore, useUi } from '../ui-state'
 import { FilterBar } from './filter-bar'
+import { IssueToolbar, quickTab } from './issue-toolbar'
+import { TeamFaces, TeamMark } from '../teams/team-mark'
 import { IssueBoard } from './issue-board'
 import { IssuePanel } from './issue-detail'
 import { GroupedIssueList, IssueList, type RowOptions } from './issue-list'
@@ -77,7 +79,7 @@ const sameFilter = (a: Filter, b: Filter) => JSON.stringify(compactFilter(a)) ==
 export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; path: string; search: ListSearch; top?: ReactNode }) {
   const { t } = useText()
   const navigate = useNavigate()
-  const { statuses, projectById, workspace, me } = useReference()
+  const { statuses, statusById, teamById, projectById, workspace, me } = useReference()
   const view = page.kind === 'view' ? page.view : undefined
   const pageSprint = page.kind === 'sprint' ? page.sprint : undefined
   // What the page starts from before the URL overrides it: a saved view's filter/sort/layout, a built-in view's, or none.
@@ -112,7 +114,13 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
   const scope = filter.project?.length === 1 ? filter.project[0]! : null
   const scopeProject = scope && scope !== NO_PROJECT ? projectById.get(scope) : undefined
   const scopeName = scope === NO_PROJECT ? t('tracker.project.none') : scope ? (scopeProject?.name ?? t('tracker.project.unknown')) : undefined
-  useDocumentTitle(scopeName ? `${scopeName} · ${title}` : title)
+  const team = filter.team?.length === 1 ? filter.team[0] : null
+  const currentTeam = team ? teamById.get(team) : undefined
+  const plain = page.kind === 'all' || page.kind === 'board'
+  const compact = plain || (page.kind === 'currentSprint' && !!currentTeam)
+  const mine = plain && !team && filter.assignee?.length === 1 && filter.assignee[0] === 'me'
+  const heading = plain && currentTeam ? t('tracker.product') : mine ? t('tracker.nav.myIssues') : title
+  useDocumentTitle([currentTeam?.name, scopeName, heading].filter(Boolean).join(' · '))
 
   const setSearch = useCallback(
     (patch: Partial<ListSearch>, replace = true) => {
@@ -140,24 +148,34 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
   const milestoneNames = useMemo(() => new Map(milestones?.map((item) => [item.id, item.name])), [milestones])
   const selectedMilestone = filter.milestone?.length === 1 ? filter.milestone[0] : undefined
   const milestoneId = !scopeProject?.archived && selectedMilestone && milestoneNames.has(selectedMilestone) ? selectedMilestone : undefined
-  const team = filter.team?.length === 1 ? filter.team[0] : null
   const storiesOnly = filter.type?.length === 1 && filter.type[0] === 'story'
   useEffect(() => {
     setUi({ scope, teamScope: team && team !== 'none' ? team : null, milestoneScope: milestoneId })
     return () => setUi({ teamScope: null, milestoneScope: undefined })
   }, [scope, team, milestoneId])
 
-  const summaries = useQuery(issueGroupsQuery(filter, groupBy === 'none' ? 'status' : groupBy))
+  // The three tabs share one set of status counts. Only the visible statuses
+  // get cursors. Grouped lanes still use the server's exact filtered totals.
+  const tab = compact ? quickTab(filter) : undefined
+  const categories = tab?.category
+  const visibleStatuses = useMemo(() => categories ? statuses.filter((s) => categories.includes(s.category)) : statuses, [statuses, categories])
+  const tabCounts = groupBy === 'none' && !!tab
+  const summaries = useQuery(issueGroupsQuery(tabCounts && categories ? { ...filter, category: undefined } : filter, groupBy === 'none' ? 'status' : groupBy))
   const query = groupBy === 'sprint' && !sprints.data ? sprints : summaries
   const { toggled, toggle } = useSectionToggles(workspace.id, me.sub, filter.project)
   const plans = useMemo(() => {
     if (groupBy === 'sprint' && !sprints.data) return []
-    return sectionPlans(summaries.data ?? [], groupBy, layout, filter, sprints.data ?? NO_SPRINTS, toggled)
-  }, [summaries.data, groupBy, layout, filter, sprints.data, toggled])
-  const sections = useSectionPages(plans, sort, layout, groupBy, statuses)
+    const groups = summaries.data ?? []
+    const matching = tabCounts && categories ? groups.filter(({ key }) => {
+      const status = statusById.get(key)
+      return status && categories.includes(status.category)
+    }) : groups
+    return sectionPlans(matching, groupBy, layout, filter, sprints.data ?? NO_SPRINTS, toggled)
+  }, [summaries.data, groupBy, layout, filter, sprints.data, toggled, statusById, categories, tabCounts])
+  const sections = useSectionPages(plans, sort, layout, groupBy, visibleStatuses)
   const count = plans.reduce((sum, section) => sum + section.count, 0)
   // A matching header without rows is still a section. Sprint planning always has drop targets.
-  const empty = groupBy !== 'sprint' && summaries.data?.length === 0
+  const empty = groupBy === 'none' ? count === 0 : groupBy !== 'sprint' && summaries.data?.length === 0
   const noActiveSprint = page.kind === 'currentSprint' && sprints.isSuccess && !activeSprint
   const showRows = Boolean(query.data) && !noActiveSprint && !empty
   const sprintScreen = page.kind === 'sprint' || page.kind === 'currentSprint'
@@ -274,31 +292,60 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
         sprintId: groupBy === 'sprint' && section.key !== BACKLOG ? section.key : sprintDefault,
       },
     })
+  const teamSprint = page.kind === 'currentSprint' && currentTeam ? { team: [currentTeam.id], sprint: ['active'] } : undefined
   const dirty =
     preset !== undefined &&
-    ((search.filter !== undefined && !sameFilter(base, preset.filter)) ||
+    ((search.filter !== undefined && !sameFilter(base, teamSprint ?? preset.filter)) ||
       (search.sort !== undefined && sort !== preset.sort) ||
       (search.layout !== undefined && layout !== preset.layout) ||
       (search.group !== undefined && groupBy !== preset.groupBy))
-  const reset = () => setSearch({ filter: undefined, sort: undefined, layout: undefined, group: undefined })
+  const reset = () => setSearch({ filter: teamSprint && filterParam(teamSprint), sort: undefined, layout: undefined, group: undefined })
   const onlyScope = scope !== null && Object.keys(compactFilter(filter)).length === 1
+  const unfiltered = isEmptyFilter(filter) || (plain && !!currentTeam && isEmptyFilter({ ...filter, team: undefined }))
   const groupedProps = groupBy !== 'none' ? { groupBy, onToggle, onNewInGroup: newInGroup } : undefined
+  const layoutSwitch = <LayoutSwitch presetLayout={preset?.layout} layout={layout} search={search} setSearch={setSearch} />
+  const projectSwitch = <ProjectScopeSwitcher value={scope} many={filter.project?.length ?? 0} onChange={onScope} />
+  const filters = (
+    <FilterBar
+      filter={pageSprint ? { ...filter, sprint: undefined } : filter}
+      sort={sort}
+      onFilter={onFilter}
+      onSort={(next) => setSearch({ sort: next === (preset?.sort ?? 'updated') && !view ? undefined : next })}
+      groupBy={groupBy}
+      onGroupBy={(next) => setSearch({ group: next === (preset?.groupBy ?? 'none') ? undefined : next })}
+      hideSprint={Boolean(pageSprint)}
+      actions={
+        <>
+          {compact && !scope && !filter.project?.length ? projectSwitch : null}
+          <Button size="sm" tone="ghost" icon={<Bookmark />} onClick={() => setSaving(true)} className="h-7 md:h-7">{t('tracker.view.saveAs')}</Button>
+        </>
+      }
+    />
+  )
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-white px-4 sm:px-6">
         {sprintScreen ? <SprintIcon state={pageSprint?.state ?? 'active'} className="size-4" /> : page.kind === 'atWork' ? <Bot aria-hidden className="size-4 text-stone-500" /> : page.kind === 'waiting' ? <Hand aria-hidden className="size-4 text-stone-500" /> : null}
-        <h1 className="min-w-0 shrink-0 truncate text-[15px] font-semibold text-stone-900">{title}</h1>
+        {compact && currentTeam ? (
+          <>
+            <HrefLink href={paths.team(currentTeam.id)} className="flex min-w-0 items-center gap-2 text-[13px] font-semibold hover:underline">
+              <TeamMark team={currentTeam} /><span className="max-w-52 truncate">{currentTeam.name}</span>
+            </HrefLink>
+            <ChevronRight aria-hidden className="size-3.5 shrink-0 text-stone-400" />
+          </>
+        ) : null}
+        <h1 className="min-w-0 truncate text-sm font-semibold text-stone-900">{heading}</h1>
         {page.kind === 'currentSprint' && activeSprint ? (
-          <HrefLink href={paths.sprint(activeSprint.id)} className="shrink-0 truncate text-[13px] text-stone-500 hover:text-stone-900 hover:underline">
+          <HrefLink href={currentTeam ? listHref(paths.sprint(activeSprint.id), { filter: { team: [currentTeam.id] } }) : paths.sprint(activeSprint.id)} className="max-w-48 truncate text-[13px] text-stone-500 hover:text-stone-900 hover:underline max-sm:hidden">
             {activeSprint.name}
           </HrefLink>
         ) : null}
         {view?.shared ? <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] text-stone-500">{t('tracker.view.shared')}</span> : null}
-        <ProjectScopeSwitcher value={scope} many={filter.project?.length ?? 0} onChange={onScope} />
-        <span className="shrink-0 text-xs text-stone-400 tabular-nums max-sm:hidden">{query.data ? t('tracker.list.count', { count }) : null}</span>
-        <div className="ml-auto flex items-center gap-1.5">
-          <LayoutSwitch presetLayout={preset?.layout} layout={layout} search={search} setSearch={setSearch} />
+        {!compact || filter.project?.length ? projectSwitch : null}
+        {!tabCounts ? <span className="shrink-0 text-xs text-stone-400 tabular-nums max-sm:hidden">{query.data ? t('tracker.list.count', { count }) : null}</span> : null}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {compact ? currentTeam ? <TeamFaces team={currentTeam} /> : null : layoutSwitch}
           {view ? <ViewMenu view={view} dirty={dirty} filter={filter} sort={sort} layout={layout} groupBy={groupBy} reset={reset} /> : null}
           {(page.kind === 'reported' || page.kind === 'currentSprint' || page.kind === 'sprint' || page.kind === 'atWork' || page.kind === 'waiting') && dirty ? (
             <Button size="sm" tone="ghost" icon={<RotateCcw />} onClick={reset}>
@@ -315,20 +362,11 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
         <ProjectTabs projectId={scopeProject.id} current={view ? 'view' : layout === 'board' ? 'board' : storiesOnly ? 'stories' : 'issues'} team={filter.team} milestone={filter.milestone} />
       ) : null}
       {top}
-      <FilterBar
-        filter={pageSprint ? { ...filter, sprint: undefined } : filter}
-        sort={sort}
-        onFilter={onFilter}
-        onSort={(next) => setSearch({ sort: next === (preset?.sort ?? 'updated') && !view ? undefined : next })}
-        groupBy={groupBy}
-        onGroupBy={(next) => setSearch({ group: next === (preset?.groupBy ?? 'none') ? undefined : next })}
-        hideSprint={Boolean(pageSprint)}
-        actions={
-          <Button size="sm" tone="ghost" icon={<Bookmark />} onClick={() => setSaving(true)} className="h-7 md:h-7">
-            {t('tracker.view.saveAs')}
-          </Button>
-        }
-      />
+      {compact ? (
+        <IssueToolbar filter={filter} groups={tabCounts ? summaries.data : undefined} statuses={statuses} onFilter={onFilter} layout={layoutSwitch}>
+          {filters}
+        </IssueToolbar>
+      ) : filters}
       {selectedCount > 0 ? (
         <div role="status" className="flex h-9 shrink-0 items-center gap-3 border-b border-accent-line bg-accent-soft px-4 text-xs text-accent-strong sm:px-6">
           <span>{t('tracker.list.selected', { count: selectedCount })}</span>
@@ -423,10 +461,10 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
                 />
               ) : (
                 <EmptyState
-                  title={isEmptyFilter(filter) ? t('tracker.list.emptyTitle') : t('tracker.list.noMatchTitle')}
-                  body={isEmptyFilter(filter) ? t('tracker.list.emptyBody') : t('tracker.list.noMatchBody')}
+                  title={unfiltered ? t('tracker.list.emptyTitle') : t('tracker.list.noMatchTitle')}
+                  body={unfiltered ? t('tracker.list.emptyBody') : t('tracker.list.noMatchBody')}
                   action={
-                    isEmptyFilter(filter) ? (
+                    unfiltered ? (
                       <Button tone="primary" icon={<Plus />} onClick={() => newIssue()}>
                         {t('tracker.nav.newIssue')}
                       </Button>
@@ -436,7 +474,7 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
                         {t('tracker.reported.reset')}
                       </Button>
                     ) : (
-                      <Button onClick={() => onFilter({})}>{t('tracker.filter.clear')}</Button>
+                      <Button onClick={() => onFilter(plain && currentTeam ? { team: [currentTeam.id] } : {})}>{t('tracker.filter.clear')}</Button>
                     )
                   }
                 />
@@ -445,7 +483,7 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
           ) : (
             <IssueViewport>
               {layout === 'board' ? (
-                <IssueBoard lanes={sections} grouped={groupedProps} onOpen={open} onNewIssue={newIssue} rows={rows} />
+                <IssueBoard statuses={visibleStatuses} lanes={sections} grouped={groupedProps} onOpen={open} onNewIssue={newIssue} rows={rows} />
               ) : groupedProps ? (
                 <GroupedIssueList sections={sections} grouped={groupedProps} onOpen={open} rows={rows} />
               ) : (

@@ -20,8 +20,8 @@
   --color-accent-line: oklch(0.85 0.07 272);
 
   --color-surface: var(--color-white);
-  --color-canvas: var(--color-stone-50);
-  --color-line: var(--color-stone-200);
+  --color-canvas: #f7f7f9;
+  --color-line: #e6e6eb;
 
   --color-ok: var(--color-accent);
   --color-ok-soft: var(--color-accent-soft);
@@ -105,6 +105,9 @@
   }
   .sidebar-scroll::-webkit-scrollbar-track {
     background: transparent;
+  }
+  .sidebar-tool {
+    @apply inline-flex size-9 shrink-0 items-center justify-center rounded-md text-stone-600 hover:bg-stone-200/60 hover:text-stone-900 md:size-7 [&_svg]:size-4;
   }
   .sidebar-link {
     @apply relative flex h-10 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-sm text-stone-700 hover:bg-stone-200/60 hover:text-stone-950 md:h-[31px] md:text-[13px];

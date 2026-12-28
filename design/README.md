@@ -229,9 +229,16 @@ not a prerequisite.
   chips; collapse a status to skip a large queue. Board: one column per
   status, drag to change status. More work loads at the visible end of
   each list or column, with a manual button and retry on failure.
-- Sidebar: collapse sections by their headings. A check beside a project
-  marks the active scope; select it to open that project's overview.
-  Search opens the command palette. Language and settings are by the avatar.
+- Sidebar: the top-left workspace menu opens settings and shortcuts.
+  Expand a joined team for its issues, current sprint or participating
+  projects. Choose the team name for its home. `O` then `T` searches
+  active teams and switches to the same kind of page, keeping the list
+  or board layout. This does not reassign issues. “All issues” returns
+  to the workspace. A check beside a project marks the active scope;
+  select it to open that project's overview.
+- Issues: All, Active (unstarted and started) and Backlog change the
+  status filter. Open Filters for other criteria, sorting, grouping and
+  saved views. `/` opens Filters and focuses the text box.
 - Bug report form: title, environment (combobox with suggestions),
   surface (select), version (prefilled from `?version=` if the reporter
   arrives via a link), steps/expected/actual, screenshots (paste/drop),

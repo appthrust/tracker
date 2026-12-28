@@ -33,9 +33,9 @@ import { ProgressBar, StatusIcon, TypeIcon } from './visuals'
 
 type BoardProps = { lanes: PagedSection[]; onOpen: (issue: { identifier: string }) => void; onNewIssue: (statusId: string) => void; rows: RowOptions }
 
-export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
+export function IssueBoard(props: BoardProps & { grouped?: GroupedProps; statuses: Status[] }) {
   const { t } = useText()
-  const { statuses } = useReference()
+  const { statuses } = props
   const { update } = useIssueEditor()
   const moveToSprint = useSprintMove()
   const [over, setOver] = useState<string | null>(null)
@@ -89,12 +89,12 @@ export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver((current) => (current === target ? null : current))
         }}
         onDrop={(event) => drop(event, laneKey, status.id)}
-        className={cn('flex w-72 shrink-0 flex-col rounded-lg bg-stone-100/70 transition-colors', over === target && 'bg-accent-soft ring-1 ring-accent-line')}
+        className={cn('flex w-[min(81vw,18rem)] shrink-0 snap-start flex-col rounded-lg transition-colors md:w-64', over === target && 'bg-accent-soft ring-1 ring-accent-line')}
       >
         {head}
-        <div className={cn('min-h-16', fill ? 'flex-1 overflow-y-auto' : 'pt-2')}>
+        <div className={cn('min-h-16 [scrollbar-width:thin]', fill ? 'flex-1 overflow-y-auto' : 'pt-2')}>
           {reader}
-          <ul className="flex flex-col gap-1.5 px-2 pb-2">
+          <ul className="flex flex-col gap-2.5 px-0.5 pt-0.5 pb-2">
             {issues.map((issue, index) => (
               <IssueSlot key={issue.id} issue={issue} card index={index} count={count}>
                 <BoardCard issue={issue} onOpen={onOpen} rows={rows} />
@@ -107,7 +107,7 @@ export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
     )
   }
   const columnHead = (status: Status, count: number) => (
-    <h2 id={`column-${status.id}`} className="flex h-10 shrink-0 items-center gap-2 px-3 text-[13px] font-medium text-stone-700">
+    <h2 id={`column-${status.id}`} className="flex h-11 shrink-0 items-center gap-2 px-1 text-[13px] font-semibold text-stone-700">
       <StatusIcon status={status} />
       <span className="truncate">{status.name}</span>
       <span className="text-stone-400 tabular-nums">{count}</span>
@@ -127,7 +127,7 @@ export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
     const lane = lanes[0]!
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-4 pt-3 pb-3 sm:px-6">
+        <div className="flex min-h-0 flex-1 scroll-px-4 gap-3 overflow-x-auto bg-canvas/60 px-4 pt-3 pb-3 max-md:snap-x sm:px-5">
           {lane.columns.map((group) => column(lane.key, group, columnHead(group.status, group.count), true))}
         </div>
       </div>
@@ -136,11 +136,11 @@ export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
   // Swimlanes: one sticky row of status headings (totals across lanes), then each lane's heading and its cells.
   const { byStatus } = issueTotals(lanes)
   return (
-    <div className="h-full min-h-0 overflow-auto pb-6">
+    <div className="h-full min-h-0 overflow-auto bg-canvas/60 pb-6">
       <div className="w-max min-w-full">
         <div className="sticky top-0 z-[2] flex gap-3 border-b border-line bg-white px-4 py-1 sm:px-6">
           {statuses.map((status) => (
-            <div key={status.id} className="w-72 shrink-0">
+            <div key={status.id} className="w-[min(81vw,18rem)] shrink-0 md:w-64">
               {columnHead(status, byStatus[status.id] ?? 0)}
             </div>
           ))}
@@ -189,15 +189,16 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
           onOpen(issue)
         }}
         className={cn(
-          'scroll-mt-14 cursor-grab rounded-md border border-line bg-white px-3 py-2.5 shadow-xs hover:border-stone-300 focus:outline-none active:cursor-grabbing',
+          'scroll-mt-14 cursor-grab rounded-[9px] border border-line bg-white px-3 py-3 shadow-xs hover:border-stone-300 hover:shadow-sm focus:outline-none active:cursor-grabbing',
           focused && 'border-accent-line ring-1 ring-accent',
           selected && 'bg-accent-soft'
         )}
       >
         <div className="flex items-center gap-1.5 text-xs text-stone-500">
           {rows.sprintScreen && issue.type === 'story' ? <WorkToggle story={issue} expanded={expanded} onToggle={() => setExpanded(!expanded)} /> : null}
+          <PriorityPicker issue={issue} />
+          <span className="text-[11.5px] tracking-wide tabular-nums">{issue.identifier}</span>
           <TypeIcon type={issue.type} />
-          <span className="font-mono tabular-nums">{issue.identifier}</span>
           <OpenRequestMarker count={issue.openRequestCount} />
           <span className="ml-auto">
             <AssigneePicker issue={issue} />
@@ -206,7 +207,7 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
         <HrefLink
           href={paths.issue(issue.identifier)}
           draggable={false}
-          className="mt-1 line-clamp-2 block text-[13px] leading-snug font-medium text-stone-800 hover:text-stone-950"
+          className="mt-1.5 line-clamp-2 block text-[13.5px] leading-relaxed font-medium text-stone-800 hover:text-stone-950"
           onClick={(event) => {
             if (!isPlainClick(event)) return
             event.preventDefault()
@@ -218,11 +219,7 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
         </HrefLink>
         {levelOf(issue.type) > 0 && issue.progress ? <ProgressBar progress={issue.progress} className="mt-1.5" /> : null}
         {issue.activeRun ? <RunLine run={issue.activeRun} variant="card" /> : null}
-        <div className="mt-2 flex flex-wrap items-center gap-1">
-          <PriorityPicker issue={issue} />
-          <EstimatePicker issue={issue} />
-          {rows.showSprint ? <SprintPicker issue={issue} /> : null}
-          {rows.showProject && issue.projectId ? <IssueProjectPicker issue={issue} /> : null}
+        <div className="mt-2 flex flex-wrap items-center gap-1 empty:hidden">
           {issue.teamId && rows.team?.length !== 1 ? <TeamLink id={issue.teamId} /> : null}
           {issue.milestoneId && rows.milestoneNames?.has(issue.milestoneId) ? (
             <span className="max-w-32 truncate text-xs text-stone-600" title={t('tracker.milestone.label')}>{rows.milestoneNames.get(issue.milestoneId)}</span>
@@ -232,6 +229,13 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
             return label ? <LabelPill key={id} name={label.name} color={label.color} /> : null
           })}
           {issue.report ? <span className="truncate text-[11px] text-stone-400">{issue.report.environment}</span> : null}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-1 empty:hidden">
+          {rows.showProject && issue.projectId ? <IssueProjectPicker issue={issue} /> : null}
+          <span className="ml-auto flex items-center gap-1">
+            <EstimatePicker issue={issue} />
+            {rows.showSprint ? <SprintPicker issue={issue} /> : null}
+          </span>
         </div>
         {expanded && rows.sprintScreen && issue.type === 'story' ? <NestedWork story={issue} rows={rows} onOpen={onOpen} compact /> : null}
       </div>

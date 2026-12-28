@@ -16,7 +16,7 @@ import { NO_PANEL_TABS, parsePanelTabs, serializePanelTabs, type PanelTabs } fro
 export type NewIssueDefaults = { statusId?: string; projectId?: string | null; teamId?: string | null; milestoneId?: string; type?: IssueType; parent?: IssueSummary; sprintId?: string }
 
 /** Where the command palette opens: its root, or straight at a pick for the targets (E opens the estimate). */
-export type PaletteStart = 'root' | 'estimate' | 'milestone'
+export type PaletteStart = 'root' | 'estimate' | 'milestone' | 'openTeam'
 
 type UiState = {
   palette: boolean
@@ -28,7 +28,7 @@ type UiState = {
   selectedIds: string[]
   /** Last project scope of the list, board, "Reported by me" or epics overview: a project id, `none`, or null for all projects. */
   scope: string | null
-  /** A team's page or an issue list scoped to exactly one team. */
+  /** A team home, portfolio or issue list scoped to exactly one team. */
   teamScope: string | null
   milestoneScope?: string
   /** Unit of the burndown and velocity charts. */

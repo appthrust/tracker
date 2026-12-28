@@ -99,7 +99,11 @@ export function ProjectsPage({ timeline = false }: { timeline?: boolean }) {
   }
   const [creating, setCreating] = useState(false)
   useDocumentTitle(timeline ? `${t('tracker.nav.projectTimeline')} · ${t('tracker.project.sidebar')}` : t('tracker.project.sidebar'))
-  useEffect(() => setUi({ scope: null }), [])
+  const teamScope = teams.find((team) => team.id === filter.team && !team.archived)?.id ?? null
+  useEffect(() => {
+    setUi({ scope: null, teamScope })
+    return () => setUi({ teamScope: null })
+  }, [teamScope])
 
   const ordered = orderProjects(query.data ?? [])
   const active = ordered.filter((project) => !project.archived)

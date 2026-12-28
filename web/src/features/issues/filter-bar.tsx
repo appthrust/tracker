@@ -397,7 +397,7 @@ export function FilterBar({
         </button>
       ) : null}
 
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
         <label className="relative flex h-7 items-center">
           <Rows3 aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-stone-400" />
           <span className="sr-only">{t('tracker.group.label')}</span>

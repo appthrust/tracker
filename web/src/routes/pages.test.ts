@@ -1,5 +1,27 @@
 import { describe, expect, test } from 'bun:test'
 import { legacyListTarget, listHref, paths, validatePortfolioSearch } from './paths'
+import { teamNavigation } from './team-navigation'
+
+test('switching team keeps the board presentation but not the old project, query or open issue', () => {
+  const current = { filter: JSON.stringify({ team: ['a'], q: 'old' }), project: 'p', issue: 'APT-1', sort: 'priority', group: 'story' }
+  const nav = teamNavigation(paths.board, current, 'list')
+  const target = new URL(nav.href('b'), 'https://example.test')
+  expect(target.pathname).toBe(paths.board)
+  expect(Object.fromEntries(target.searchParams)).toEqual({ filter: '{"team":["b"]}', sort: 'priority', group: 'story' })
+  expect(teamNavigation(paths.issues, { filter: '{"team":["a","b"]}' }, 'board').teamId).toBeUndefined()
+  expect(teamNavigation(paths.view('shared'), current, 'board').href('b')).toBe(paths.team('b'))
+})
+
+test('team links keep sprint layout and timeline period, never borrowing an issue filter for the portfolio', () => {
+  const sprint = teamNavigation(paths.currentSprint, { layout: 'list', filter: '{"team":["a"]}' }, 'board')
+  const target = new URL(sprint.href('b'), 'https://example.test')
+  expect(target.pathname).toBe(paths.currentSprint)
+  expect(target.searchParams.get('layout')).toBe('list')
+  expect(JSON.parse(target.searchParams.get('filter')!)).toEqual({ team: ['b'], sprint: ['active'] })
+  const portfolio = teamNavigation(paths.timeline, { team: 'a', scale: 'week', date: '2026-12-01', health: 'none' }, 'list')
+  expect(portfolio.href('b')).toBe('/projects/timeline?team=b&scale=week&date=2026-12-01')
+  expect(portfolio.href('b', 'issues')).toStartWith('/issues?')
+})
 
 function openRoot(query: string) {
   return legacyListTarget(Object.fromEntries(new URLSearchParams(query)))
