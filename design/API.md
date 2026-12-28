@@ -202,6 +202,63 @@ is independent of the parent link. An epic describes a development theme,
 a story expresses a user's goal, and the work items describe specific tasks,
 bugs or features. A saved view selects issues; it never owns or moves them.
 
+### Timeline and project documents
+
+Project creation and editing accept optional `startDate` with the same
+calendar-date rules as `targetDate` (inclusive; null clears). Project
+responses include `startDate: string | null`. If both exist, validate the
+resulting pair on every write: `startDate <= targetDate`. Neither is
+inferred. Existing projects remain undated on the left. The timeline uses
+the existing project list and a single small read, not a request per row:
+`GET /project-timeline` → `{items: TimelineMarker[]}`. Return one marker for
+each dated workspace milestone, including those on archived projects, ordered
+by date then ID. The client chooses the visible projects and window.
+
+Documents belong to a project, not to an individual or team. Project access
+rules apply; a copied URL grants no access. Project editors can create and
+revise documents. No mutations on archived projects (409). Archive rather
+than deleting documents; even an archived document prevents deletion of
+its project (409). Project summaries include `documentCount` (all documents
+including archived; default 0). No automatic migrations from descriptions,
+reports or issues.
+
+```ts
+type TimelineMarker = { id: string; projectId: string; name: string; targetDate: string }
+type DocumentKind = 'design' | 'decision' | 'note'
+type ProjectDocumentSummary = {
+  id: string; projectId: string; title: string; kind: DocumentKind
+  revision: number; archived: boolean; createdAt: string; updatedAt: string
+  author: Actor; editor: Actor
+}
+type ProjectDocument = ProjectDocumentSummary & { body: string }
+```
+
+Under `/projects/{id}/documents`:
+
+- `GET` → `{items: ProjectDocumentSummary[]}` ordered by last edit then ID
+  descending, including archived documents. No Markdown bodies in lists.
+- `POST {title, kind, body}` → 201 `ProjectDocument`, revision 1. Titles
+  are trimmed and 1–160 characters. Markdown bodies must be nonblank,
+  at most 65536 UTF-8 bytes and free of NUL. `kind` is required.
+- `GET /{documentId}` → current `ProjectDocument`.
+- `PATCH /{documentId}` requires positive integer `expectedRevision` and
+  one or more of `title`, `kind`, `body`, `archived`. Return the updated
+  `ProjectDocument`. A stale edit returns 409 without overwriting anything.
+  No-op edits preserve revision and attribution. An archived document only
+  accepts a restore (`archived: false` alone); 409 for other changes.
+- `GET /{documentId}/revisions?before=…` → `{items: ProjectDocumentSummary[],
+  nextBefore: number | null}`. Newest first, up to 20, exclusive positive
+  integer `before` (omit for latest page). Includes the current revision.
+  `GET /{documentId}/revisions/{revision}` → `ProjectDocument` for that
+  positive integer revision. Restore earlier content as a new guarded
+  PATCH, never rewrite history.
+
+Every edit records an immutable revision and authenticated editor. Revision
+summaries preserve the original author and creation time; update fields,
+content, and archive state describe that particular revision. A missing
+or foreign project/document/revision returns 404. Malformed fields, dates
+or revision numbers return 400. Normal POST idempotency applies.
+
 ### Project coordination
 
 These fields are independent of phase, issue membership, permissions and
@@ -269,7 +326,8 @@ their original definitions. The same projection serves list, detail and writes.
 ```ts
 type Project = {
   id: string; name: string /* 1–60, unique per workspace */; description: string /* ≤ 4096 bytes */
-  outcome: string; targetDate: string | null; phase: 'planned' | 'active' | 'completed' | null
+  outcome: string; startDate: string | null; targetDate: string | null; phase: 'planned' | 'active' | 'completed' | null
+  documentCount: number
   lead: Person | null; teamIds: string[]; health: ProjectHealth | null; lastUpdateAt: string | null
   progress: Progress
   color: string /* same palette as Label */; archived: boolean
@@ -290,10 +348,10 @@ Changes to existing shapes:
 | Method & path | Body → Response | Authz |
 | --- | --- | --- |
 | `GET /projects?includeArchived=true` | → `{ items: Project[] }` ordered by name; archived omitted unless requested | any |
-| `POST /projects` | `{ name, description?, color?, outcome?, targetDate?, phase?, leadSub?, teamIds? }` → `Project` 201; duplicate name → 409 | any |
+| `POST /projects` | `{ name, description?, color?, outcome?, startDate?, targetDate?, phase?, leadSub?, teamIds? }` → `Project` 201; duplicate name → 409 | any |
 | `GET /projects/{id}` | → `Project` | any |
-| `PATCH /projects/{id}` | `{ name?, description?, color?, archived?, outcome?, targetDate?, phase?, leadSub?, teamIds? }` → `Project` | any; `archived` Admin |
-| `DELETE /projects/{id}` | 204; 409 `conflict` when any (non-deleted) issue, milestone or report references it — archive instead | Admin |
+| `PATCH /projects/{id}` | `{ name?, description?, color?, archived?, outcome?, startDate?, targetDate?, phase?, leadSub?, teamIds? }` → `Project` | any; `archived` Admin |
+| `DELETE /projects/{id}` | 204; 409 `conflict` when any (non-deleted) issue, milestone, document or report references it — archive instead | Admin |
 
 Fixture addition (dev seed and SPA mock): 3 projects `Dashboard` (blue),
 `Platform API` (purple), `Builder Console` (orange); roughly two thirds of the

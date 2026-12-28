@@ -4,6 +4,26 @@ Design: [README.md](./README.md). Repository: `appthrust/tracker` (new,
 private until first publication like the other first-party apps). No
 `appthrust/platform` change is required.
 
+## Project planning and shared records
+
+[Timeline and project documents](API.md#timeline-and-project-documents)
+keeps planning dates and milestone markers separate from actual progress.
+The timeline reuses the portfolio filters. A document belongs to exactly
+one project, and every change advances a guarded immutable revision.
+Archived content stays readable. No new permission layer or external service.
+
+- Timeline backend (deep-worker): migration 022, Project projection,
+  dates, deletion checks and one scoped marker query.
+- Document backend (deep-worker): migration 023, workspace/project-scoped
+  document storage, version history and concurrent edit protection.
+- Development adapter (deep-worker): parity in the existing mock and tests.
+- Portfolio UI (designer): start and target dates, calendar view, filters,
+  undated states, interactive project links.
+- Document UI (designer): browse, read, edit, preview, conflict handling,
+  archive, revision history and restore.
+- Primary: typed contracts, routes, cache behavior, cross-page navigation,
+  OpenAPI, integration and release-independent browser acceptance.
+
 ## Project coordination
 
 [Project coordination](API.md#project-coordination) extends the Project

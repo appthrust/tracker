@@ -21,6 +21,9 @@ export const paths = {
   teams: '/teams',
   team: (teamId: string) => `/teams/${encodeURIComponent(teamId)}`,
   projects: '/projects',
+  timeline: '/projects/timeline',
+  documents: (projectId: string) => `/projects/${encodeURIComponent(projectId)}/documents`,
+  document: (projectId: string, documentId: string) => `/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(documentId)}`,
   project: (projectId: string) => `/projects/${encodeURIComponent(projectId)}`,
   board: '/board',
   /** Built-in "Reported by me" view (issues-page.tsx `REPORTED_VIEW`); not a stored View. */

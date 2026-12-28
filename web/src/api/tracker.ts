@@ -140,6 +140,24 @@ export type CreateProjectUpdate = Pick<ProjectUpdate, 'health' | 'body'>
 export type Milestone = { id: string; projectId: string; name: string; description: string; targetDate: string | null; progress: Progress; issueCount: number }
 export type CreateMilestoneInput = { name: string; description?: string; targetDate?: string | null }
 export type UpdateMilestoneInput = Partial<CreateMilestoneInput>
+export type TimelineMarker = { id: string; projectId: string; name: string; targetDate: string }
+export type DocumentKind = 'design' | 'decision' | 'note'
+export type ProjectDocumentSummary = {
+  id: string
+  projectId: string
+  title: string
+  kind: DocumentKind
+  revision: number
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+  author: Actor
+  editor: Actor
+}
+export type ProjectDocument = ProjectDocumentSummary & { body: string }
+export type CreateDocumentInput = Pick<ProjectDocument, 'title' | 'body' | 'kind'>
+export type UpdateDocumentInput = { expectedRevision: number; archived?: boolean } & Partial<CreateDocumentInput>
+export type DocumentRevisionPage = { items: ProjectDocumentSummary[]; nextBefore: number | null }
 /** The outcome and delivery plan are independent of membership, hierarchy and archiving. */
 export type Project = {
   id: string
@@ -148,7 +166,9 @@ export type Project = {
   /** ≤ 4096 bytes. */
   description: string
   outcome: string
+  startDate: string | null
   targetDate: string | null
+  documentCount: number
   phase: ProjectPhase | null
   lead: Person | null
   teamIds: string[]
@@ -394,6 +414,7 @@ export type CreateProjectInput = {
   description?: string
   color?: LabelColor
   outcome?: string
+  startDate?: string | null
   targetDate?: string | null
   phase?: ProjectPhase | null
   leadSub?: string | null
@@ -468,6 +489,13 @@ export interface TrackerApi {
     /** Ordered by name; archived ones only with `includeArchived`. */
     list(options?: { includeArchived?: boolean }): Promise<Project[]>
     get(id: string): Promise<Project>
+    timeline(): Promise<TimelineMarker[]>
+    documents(projectId: string): Promise<ProjectDocumentSummary[]>
+    document(projectId: string, documentId: string): Promise<ProjectDocument>
+    createDocument(projectId: string, input: CreateDocumentInput): Promise<ProjectDocument>
+    updateDocument(projectId: string, documentId: string, input: UpdateDocumentInput): Promise<ProjectDocument>
+    revisions(projectId: string, documentId: string, before?: number | null): Promise<DocumentRevisionPage>
+    revision(projectId: string, documentId: string, revision: number): Promise<ProjectDocument>
     create(input: CreateProjectInput): Promise<Project>
     update(id: string, input: UpdateProjectInput): Promise<Project>
     updates(projectId: string, cursor?: string | null, limit?: number): Promise<ProjectUpdatePage>
@@ -653,6 +681,14 @@ export function createTrackerApi(fetcher: Fetcher = (input, init) => fetch(input
     projects: {
       list: (options) => list<Project>(`/projects${options?.includeArchived ? '?includeArchived=true' : ''}`),
       get: (projectId) => send<Project>('GET', `/projects/${id(projectId)}`),
+      timeline: () => list<TimelineMarker>('/project-timeline'),
+      documents: (projectId) => list<ProjectDocumentSummary>(`/projects/${id(projectId)}/documents`),
+      document: (projectId, documentId) => send<ProjectDocument>('GET', `/projects/${id(projectId)}/documents/${id(documentId)}`),
+      createDocument: (projectId, input) => send<ProjectDocument>('POST', `/projects/${id(projectId)}/documents`, input),
+      updateDocument: (projectId, documentId, input) => send<ProjectDocument>('PATCH', `/projects/${id(projectId)}/documents/${id(documentId)}`, input),
+      revisions: (projectId, documentId, before) =>
+        send<DocumentRevisionPage>('GET', `/projects/${id(projectId)}/documents/${id(documentId)}/revisions${before == null ? '' : `?before=${before}`}`),
+      revision: (projectId, documentId, revision) => send<ProjectDocument>('GET', `/projects/${id(projectId)}/documents/${id(documentId)}/revisions/${revision}`),
       create: (input) => send<Project>('POST', '/projects', input),
       update: (projectId, input) => send<Project>('PATCH', `/projects/${id(projectId)}`, input),
       updates: (projectId, cursor, limit) => {
