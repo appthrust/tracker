@@ -3,6 +3,7 @@
 // server attaches the caller's bearer token; the SPA never sees or requests
 // one. Lists are `{items}` (issues add `nextCursor`), single resources are
 // direct objects, errors are `{error, message, issues?}`.
+import type { GroupDimension, IssueGroupSummary } from './issue-groups'
 
 export type Person = { sub: string; name: string; avatarUrl?: string; email?: string; profileUrl?: string }
 export type Role = 'Admin' | 'Editor' | 'Viewer'
@@ -417,6 +418,7 @@ export interface TrackerApi {
   }
   issues: {
     list(params?: IssueListParams): Promise<IssuePage>
+    groups(groupBy: GroupDimension, filter: Filter): Promise<IssueGroupSummary[]>
     /** `APT-12` (case-insensitive) or ULID. */
     get(idOrIdentifier: string): Promise<Issue>
     create(input: CreateIssueInput): Promise<Issue>
@@ -587,6 +589,11 @@ export function createTrackerApi(fetcher: Fetcher = (input, init) => fetch(input
     },
     issues: {
       list: (params) => send<IssuePage>('GET', `/issues${issueSearch(params)}`),
+      groups: (groupBy, filter) => {
+        const params = new URLSearchParams(issueSearch({ filter }))
+        params.set('groupBy', groupBy)
+        return list<IssueGroupSummary>(`/issue-groups?${params}`)
+      },
       get: (key) => send<Issue>('GET', `/issues/${id(key)}`),
       create: (input) => send<Issue>('POST', '/issues', input),
       update: (issueId, input) => send<Issue>('PATCH', `/issues/${id(issueId)}`, input),

@@ -4,6 +4,27 @@ Design: [README.md](./README.md). Repository: `appthrust/tracker` (new,
 private until first publication like the other first-party apps). No
 `appthrust/platform` change is required.
 
+## Focused browsing
+
+The shared read contract is [Scalable issue browsing](API.md#scalable-issue-browsing)
+and `web/src/api/issue-groups.ts`. Each projection has one writer:
+the server owns scoped rollups and pagination, the mock mirrors them,
+and the client owns the selected scope and expansion preferences.
+
+- Store/API (deep-worker): filter-compatible group aggregation and bounded
+  list projections with Postgres coverage, including out-of-project parents.
+- Query lifecycle (deep-worker): 50-row pages, change-driven refresh and
+  cache invalidation without breaking optimistic edits or lease freshness.
+- Home and navigation (designer): actionable queues at the bare root,
+  retaining explicit list URLs, scope, saved views and keyboard access.
+- Epic explorer (designer): initially collapsed hierarchy, remembered
+  branches and paged work, including work without a story.
+- List state and rendering (deep-worker): paged expansion per group and
+  viewport-bounded rendering with keyboard and drag/drop support.
+- Integration (primary): shared types, development API parity, integration
+  and verification against the database and browser. No deployment or
+  issue mutations are part of this change.
+
 ## Shared prerequisite (primary, committed first)
 
 1. `gh repo create appthrust/tracker --private`; copy `appthrust/memo`
