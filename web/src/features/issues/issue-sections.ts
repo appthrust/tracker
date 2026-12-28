@@ -1,5 +1,5 @@
 import type { IssueGroupSummary } from '../../api/issue-groups'
-import type { Filter, GroupBy, IssueSummary, Sprint, Status, ViewLayout } from '../../api/tracker'
+import type { Filter, GroupBy, Sprint, Status, ViewLayout } from '../../api/tracker'
 import { ISSUE_TYPES, levelOf, NO_GROUP } from '../../model/issues'
 import { BACKLOG } from '../../model/sprints'
 
@@ -55,19 +55,11 @@ export function sectionPlans(
   })
 }
 
-export type StatusColumn = { status: Status; count: number; issues: IssueSummary[] }
-
-/** Partition once, retaining the server's sort within each status and empty board columns. */
-export function statusColumns(statuses: Status[], issues: IssueSummary[], byStatus: Record<string, number>): StatusColumn[] {
-  const columns: StatusColumn[] = statuses.map((status) => ({ status, count: byStatus[status.id] ?? 0, issues: [] }))
-  const byId = new Map(columns.map((column) => [column.status.id, column]))
-  for (const issue of issues) byId.get(issue.statusId)?.issues.push(issue)
-  return columns
-}
-
-/** Loading another page may insert rows before the old tail when the UI partitions by status. */
-export function firstNewIssue(issues: IssueSummary[], visualOrder: IssueSummary[], previousLength: number) {
-  if (visualOrder === issues) return issues[previousLength]
-  const added = new Set(issues.slice(previousLength))
-  return visualOrder.find((issue) => added.has(issue))
+/** Each visual column owns a cursor. A late page must never insert rows into an earlier status. */
+export function statusColumns(statuses: Status[], filter: Filter | null, byStatus: Record<string, number>) {
+  return statuses.map((status) => {
+    const count = byStatus[status.id] ?? 0
+    const matches = filter && (!filter.status?.length || filter.status.includes(status.id)) && (!filter.category?.length || filter.category.includes(status.category))
+    return { status, count, filter: matches && count ? { ...filter, status: [status.id] } : null }
+  })
 }

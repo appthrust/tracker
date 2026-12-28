@@ -12,8 +12,8 @@
 import { AppSwitcher } from '@appthrust/app-launcher'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { Bookmark, Bot, Bug, ChartGantt, Columns3, Command, FolderKanban, Hand, House, Inbox, Languages, List, Menu, Plus, Search, Settings, SquareKanban, UserRoundPen, Users, X, Zap } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Bookmark, Bot, Bug, ChartGantt, Check, ChevronDown, CircleCheckBig, Columns3, FolderKanban, Hand, House, Inbox, Languages, List, Menu, Plus, Search, Settings, SquareKanban, UserRoundPen, Users, X, Zap } from 'lucide-react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { issueGroupsQuery } from '../api/issue-groups'
 import { inboxQuery, sprintsQuery } from '../api/queries'
 import type { Filter } from '../api/tracker'
@@ -28,8 +28,34 @@ import { listHref, paths } from '../routes/paths'
 import { Avatar, cn, HrefLink, Kbd, Toaster } from '../ui'
 import { useSession } from './use-session'
 
-const NAV_LINK = 'flex h-8 items-center gap-2 rounded-md px-2 text-[13px] text-stone-600 hover:bg-stone-200/50 hover:text-stone-900 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-stone-400'
-const NAV_ACTIVE = { className: 'bg-stone-200/70 font-medium text-stone-900 [&_svg]:text-stone-600' }
+const NAV_LINK = 'sidebar-link'
+const NAV_ACTIVE = { className: 'sidebar-current' }
+const TOOL = 'inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-stone-600 hover:bg-stone-200/60 hover:text-stone-900 md:size-8 [&_svg]:size-4'
+const HINT = 'ml-auto hidden shrink-0 border-none bg-transparent px-0 text-stone-500 md:inline-flex'
+
+/** Group visibility is local to this sidebar; a collapsed group keeps its header actions available. */
+function SidebarGroup({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(true)
+  const id = useId()
+  return (
+    <div className="shrink-0">
+      <div className="mb-0.5 flex items-center gap-1">
+        <button
+          type="button"
+          aria-controls={id}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex min-h-8 flex-1 items-center gap-1 rounded-md px-2 text-xs font-semibold text-stone-500 hover:text-stone-900 md:min-h-6"
+        >
+          {title}
+          <ChevronDown aria-hidden className={cn('size-3.5 transition-transform', !open && '-rotate-90')} />
+        </button>
+        {action}
+      </div>
+      <div id={id} hidden={!open} className="space-y-px">{children}</div>
+    </div>
+  )
+}
 /** The open issues the caller reported; the sidebar only counts them. */
 const REPORTED_OPEN: Filter = { reporter: ['me'], category: ['backlog', 'unstarted', 'started'] }
 /** G then S must follow within this window. */
@@ -119,38 +145,40 @@ export function Shell({ children }: { children: ReactNode }) {
   useGlobalKeys()
 
   const sidebar = (
-    <div className="flex h-full flex-col gap-4 px-2.5 py-3">
-      <div className="flex items-center gap-2 px-1.5">
-        <span aria-hidden className="grid size-6 place-items-center rounded-md bg-accent text-[11px] font-bold text-white">
-          {workspace.key.slice(0, 2)}
+    <div className="flex h-full min-h-0 flex-col font-sans">
+      <div className="flex shrink-0 items-center gap-2.5 pt-2.5 pr-2.5 pb-2 pl-4">
+        <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent text-white shadow-xs ring-1 ring-black/10 ring-inset">
+          <CircleCheckBig className="size-[18px]" strokeWidth={2.3} />
         </span>
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-stone-900" title={workspace.name}>
-          {t('tracker.product')}
-        </span>
+        <div className="flex min-w-0 flex-1 items-center gap-2" title={workspace.name}>
+          <span className="text-[15px] font-semibold tracking-tight text-stone-900">{t('tracker.nav.brand')}</span>
+          <span className="truncate rounded-md border border-line bg-white/70 px-1.5 py-px text-[11px] font-medium tracking-wide text-stone-600">{workspace.key}</span>
+        </div>
         <AppSwitcher language={language} />
       </div>
-      <div className="flex gap-1.5 px-0.5">
+      <div className="flex shrink-0 gap-2 px-3 pt-1 pb-3">
         <button
           type="button"
           onClick={() => setUi({ newIssue: {} })}
-          className="flex h-8 flex-1 items-center gap-2 rounded-md border border-line bg-white px-2 text-[13px] text-stone-700 shadow-xs hover:bg-stone-50"
+          className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg bg-accent px-2.5 text-[13px] font-medium text-white shadow-xs hover:bg-accent-strong md:h-[34px]"
         >
-          <Plus aria-hidden className="size-4 text-stone-500" />
-          {t('tracker.nav.newIssue')}
-          <Kbd className="ml-auto">C</Kbd>
+          <Plus aria-hidden className="size-4 shrink-0" strokeWidth={2.2} />
+          <span className="truncate">{t('tracker.nav.newIssue')}</span>
+          <Kbd className="ml-auto hidden border-white/20 bg-white/10 text-white md:inline-flex">C</Kbd>
         </button>
         <button
           type="button"
           onClick={() => setUi({ palette: true, paletteStart: 'root' })}
           aria-label={t('tracker.palette.title')}
           title={`${t('tracker.palette.title')} (${MOD_KEY}K)`}
-          className="flex size-8 items-center justify-center rounded-md border border-line bg-white text-stone-500 shadow-xs hover:bg-stone-50"
+          className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-2.5 text-stone-600 shadow-xs hover:border-stone-300 hover:text-stone-900"
         >
           <Search aria-hidden className="size-4" />
+          <Kbd className={HINT}>{`${MOD_KEY}K`}</Kbd>
         </button>
       </div>
-      <nav aria-label={t('tracker.nav.label')} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-        <div className="space-y-0.5">
+      <nav aria-label={t('tracker.nav.label')} className="sidebar-scroll relative flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto overscroll-contain pt-0.5 pb-3">
+        <div className="shrink-0 space-y-px">
           <HrefLink href={paths.home} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <House aria-hidden />
             {t('tracker.nav.home')}
@@ -164,9 +192,11 @@ export function Shell({ children }: { children: ReactNode }) {
                 <span aria-hidden>{inboxCount}</span>
               </span>
             ) : (
-              <Kbd className="ml-auto">G I</Kbd>
+              <Kbd className={HINT}>G I</Kbd>
             )}
           </HrefLink>
+        </div>
+        <SidebarGroup title={t('tracker.settings.workspace')}>
           <HrefLink href={paths.teams} className={NAV_LINK} activeProps={NAV_ACTIVE} onClick={() => setMenuOpen(false)}>
             <Users aria-hidden />
             {t('tracker.team.plural')}
@@ -179,6 +209,8 @@ export function Shell({ children }: { children: ReactNode }) {
             <ChartGantt aria-hidden />
             {t('tracker.nav.projectTimeline')}
           </HrefLink>
+        </SidebarGroup>
+        <SidebarGroup title={t('tracker.product')}>
           <HrefLink href={listHref(paths.issues, { project: scope })} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <List aria-hidden />
             {t('tracker.nav.issues')}
@@ -194,84 +226,84 @@ export function Shell({ children }: { children: ReactNode }) {
           <HrefLink href={paths.sprints} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ exact: false, includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <SprintIcon />
             {t('tracker.nav.sprints')}
-            <Kbd className="ml-auto">G S</Kbd>
+            <Kbd className={HINT}>G S</Kbd>
           </HrefLink>
           <HrefLink href={paths.currentSprint} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <SquareKanban aria-hidden />
             <span className="truncate">{t('tracker.nav.currentSprint')}</span>
-            {activeSprint ? <span className="ml-auto max-w-20 truncate text-[11px] text-stone-400">{activeSprint.name}</span> : null}
-          </HrefLink>
-        </div>
-        <div className="space-y-0.5">
-          <HrefLink href={paths.atWork} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
-            <Bot aria-hidden />
-            <span className="truncate">{t('tracker.nav.atWork')}</span>
-          </HrefLink>
-          <HrefLink href={paths.waiting} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
-            <Hand aria-hidden />
-            <span className="truncate">{t('tracker.nav.waiting')}</span>
+            {activeSprint ? <span className="ml-auto max-w-[36%] truncate text-xs text-stone-500" title={activeSprint.name}>{activeSprint.name}</span> : null}
           </HrefLink>
           <HrefLink href={paths.report} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <Bug aria-hidden />
             {t('tracker.nav.report')}
-            <Kbd className="ml-auto">⇧R</Kbd>
+            <Kbd className={HINT}>⇧R</Kbd>
           </HrefLink>
           <HrefLink href={listHref(paths.reported, { project: scope })} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <UserRoundPen aria-hidden />
             <span className="truncate">{t('tracker.nav.reported')}</span>
             {reportedOpenCount !== undefined ? (
-              <span className="ml-auto text-[11px] text-stone-400 tabular-nums" title={t('tracker.project.openCount', { count: reportedOpenCount })}>
+              <span className="sidebar-count" title={t('tracker.project.openCount', { count: reportedOpenCount })}>
                 <span className="sr-only">{t('tracker.project.openCount', { count: reportedOpenCount })}</span>
                 <span aria-hidden>{reportedOpenCount}</span>
               </span>
             ) : null}
           </HrefLink>
-        </div>
+        </SidebarGroup>
         {joined.length ? (
-          <div>
-            <p className="px-2 pb-1 text-[11px] font-medium text-stone-500">{t('tracker.nav.teamWork')}</p>
+          <SidebarGroup title={t('tracker.nav.teamWork')}>
             {joined.map((team) => (
               <HrefLink key={team.id} href={paths.team(team.id)} className={NAV_LINK} activeProps={NAV_ACTIVE} onClick={() => setMenuOpen(false)}>
                 <Users aria-hidden />
                 <span className="truncate">{team.name}</span>
-                <span className="ml-auto text-[11px] tabular-nums text-stone-500">{team.openIssueCount}</span>
+                <span className="sidebar-count">{team.openIssueCount}</span>
               </HrefLink>
             ))}
-          </div>
+          </SidebarGroup>
         ) : null}
-        <div>
-          <div className="flex items-center justify-between pr-1 pb-1 pl-2">
-            <p className="text-[11px] font-medium text-stone-400">{t('tracker.project.sidebar')}</p>
+        <SidebarGroup
+          title={t('tracker.nav.byProject')}
+          action={
             <button
               type="button"
               onClick={() => setCreatingProject(true)}
               aria-label={t('tracker.project.create')}
               title={t('tracker.project.create')}
-              className="flex size-5 items-center justify-center rounded text-stone-400 hover:bg-stone-200/60 hover:text-stone-700"
+              className="flex size-8 items-center justify-center rounded-md text-stone-500 hover:bg-stone-200/60 hover:text-stone-900 md:size-6"
             >
-              <Plus aria-hidden className="size-3.5" />
+              <Plus aria-hidden className="size-4" />
             </button>
-          </div>
-          <ul className="space-y-0.5">
-            {activeProjects.map((project) => (
-              <li key={project.id}>
-                <HrefLink
-                  href={onList ? listHref(listPath, { project: project.id }) : paths.project(project.id)}
-                  className={cn(NAV_LINK, (pathname === paths.project(project.id) || pathname.startsWith(`${paths.project(project.id)}/`) || (onList && scope === project.id)) && NAV_ACTIVE.className)}
-                  aria-current={onList && scope === project.id ? 'page' : undefined}
-                  activeOptions={{ includeSearch: true }}
-                  title={t('tracker.project.openCount', { count: project.openIssueCount })}
-                  onClick={() => setMenuOpen(false)}
-                >
-                  <ProjectSwatch color={project.color} className="ml-0.5 size-2.5" />
-                  <span className="truncate">{project.name}</span>
-                  <span className="ml-auto text-[11px] text-stone-400 tabular-nums">
-                    <span className="sr-only">{t('tracker.project.openCount', { count: project.openIssueCount })}</span>
-                    <span aria-hidden>{project.openIssueCount}</span>
-                  </span>
-                </HrefLink>
-              </li>
-            ))}
+          }
+        >
+          <ul className="space-y-px">
+            {activeProjects.map((project) => {
+              const scoped = onList && scope === project.id
+              const current = pathname === paths.project(project.id) || pathname.startsWith(`${paths.project(project.id)}/`)
+              const count = t('tracker.project.openCount', { count: project.openIssueCount })
+              return (
+                <li key={project.id}>
+                  <HrefLink
+                    href={onList && !scoped ? listHref(listPath, { project: project.id }) : paths.project(project.id)}
+                    className={cn(NAV_LINK, current && NAV_ACTIVE.className, scoped && 'font-medium text-accent-strong')}
+                    aria-current={current ? 'page' : undefined}
+                    title={`${project.name} · ${count}`}
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    <span className="grid size-4 shrink-0 place-items-center"><ProjectSwatch color={project.color} /></span>
+                    <span className="truncate">{project.name}</span>
+                    {scoped ? (
+                      <>
+                        <Check aria-hidden className="text-accent" strokeWidth={2.5} />
+                        <span className="sr-only">{t('tracker.nav.projectScope')}</span>
+                      </>
+                    ) : null}
+                    <span className="sidebar-count">
+                      <span className="sr-only">{count}</span>
+                      <span aria-hidden>{project.openIssueCount.toLocaleString(language)}</span>
+                    </span>
+                  </HrefLink>
+                </li>
+              )
+            })}
             {activeProjects.length === 0 ? (
               <li>
                 <button type="button" onClick={() => setCreatingProject(true)} className={cn(NAV_LINK, 'w-full border border-dashed border-stone-300 text-stone-500')}>
@@ -282,10 +314,9 @@ export function Shell({ children }: { children: ReactNode }) {
               </li>
             ) : null}
           </ul>
-        </div>
-        <div>
-          <p className="px-2 pb-1 text-[11px] font-medium text-stone-400">{t('tracker.nav.views')}</p>
-          <ul className="space-y-0.5">
+        </SidebarGroup>
+        <SidebarGroup title={t('tracker.nav.views')}>
+          <ul className="space-y-px">
             {views.map((view) => (
               <li key={view.id}>
                 <HrefLink href={paths.view(view.id)} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
@@ -297,34 +328,40 @@ export function Shell({ children }: { children: ReactNode }) {
             ))}
             {views.length === 0 ? <li className="px-2 text-xs text-stone-400">{t('tracker.nav.noViews')}</li> : null}
           </ul>
-        </div>
+        </SidebarGroup>
+        <SidebarGroup title={t('tracker.nav.automation')}>
+          <HrefLink href={paths.atWork} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
+            <Bot aria-hidden />
+            <span className="truncate">{t('tracker.nav.atWork')}</span>
+          </HrefLink>
+          <HrefLink href={paths.waiting} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
+            <Hand aria-hidden />
+            <span className="truncate">{t('tracker.nav.waiting')}</span>
+          </HrefLink>
+        </SidebarGroup>
       </nav>
-      <div className="space-y-0.5 border-t border-line pt-2">
-        <HrefLink href={paths.settingsWorkspace} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ exact: false, includeSearch: false }} onClick={() => setMenuOpen(false)}>
-          <Settings aria-hidden />
-          {t('tracker.nav.settings')}
-        </HrefLink>
-        <button type="button" onClick={() => setUi({ palette: true, paletteStart: 'root' })} className={cn(NAV_LINK, 'w-full')}>
-          <Command aria-hidden />
-          {t('tracker.palette.title')}
-          <Kbd className="ml-auto">{`${MOD_KEY}K`}</Kbd>
-        </button>
-        <button
-          type="button"
-          className={cn(NAV_LINK, 'w-full')}
-          aria-label={`${t('tracker.nav.language')}: ${t(language === 'ja' ? 'tracker.language.en' : 'tracker.language.ja')}`}
-          onClick={() => setLanguage(language === 'ja' ? 'en' : 'ja')}
-        >
-          <Languages aria-hidden />
-          <span lang={language === 'ja' ? 'en' : 'ja'}>{t(language === 'ja' ? 'tracker.language.en' : 'tracker.language.ja')}</span>
-        </button>
-        <div className="flex h-9 items-center gap-2 px-2 text-[13px] text-stone-700">
-          <Avatar person={me} size="xs" />
-          <span className="min-w-0 flex-1 truncate">
+      <div className="flex shrink-0 items-center gap-2.5 border-t border-line py-2.5 pr-2.5 pl-4">
+        <Avatar person={me} size="md" />
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className="truncate text-[13px] font-medium text-stone-900" title={me.name}>
             <span className="sr-only">{t('tracker.nav.you')}: </span>
             {me.name}
-          </span>
-          {me.isAdmin ? <span className="rounded bg-stone-200/70 px-1.5 text-[10px] text-stone-500">{t('tracker.nav.admin')}</span> : null}
+          </div>
+          {me.isAdmin ? <span className="text-[11px] text-stone-500">{t('tracker.nav.admin')}</span> : null}
+        </div>
+        <div className="flex">
+          <button
+            type="button"
+            className={TOOL}
+            aria-label={`${t('tracker.nav.language')}: ${t(language === 'ja' ? 'tracker.language.en' : 'tracker.language.ja')}`}
+            title={t(language === 'ja' ? 'tracker.language.en' : 'tracker.language.ja')}
+            onClick={() => setLanguage(language === 'ja' ? 'en' : 'ja')}
+          >
+            <Languages aria-hidden />
+          </button>
+          <HrefLink href={paths.settingsWorkspace} className={cn(TOOL, pathname.startsWith(`${paths.settings}/`) && 'bg-accent-soft text-accent-strong')} title={t('tracker.nav.settings')} aria-label={t('tracker.nav.settings')} onClick={() => setMenuOpen(false)}>
+            <Settings aria-hidden />
+          </HrefLink>
         </div>
       </div>
     </div>
@@ -355,8 +392,8 @@ export function Shell({ children }: { children: ReactNode }) {
         id="tracker-sidebar"
         aria-label={t('tracker.nav.label')}
         className={cn(
-          'shrink-0 border-line bg-stone-50 md:block md:h-full md:w-56 md:border-r',
-          menuOpen ? 'fixed inset-x-0 top-12 bottom-0 z-40 block overflow-y-auto border-t' : 'hidden'
+          'shrink-0 border-line bg-canvas md:block md:h-full md:w-56 md:border-r lg:w-62',
+          menuOpen ? 'fixed inset-x-0 top-12 bottom-0 z-40 block border-t' : 'hidden'
         )}
       >
         {sidebar}

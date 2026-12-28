@@ -85,6 +85,46 @@
   }
 }
 
+/* Leave the native thumb at the edge, not between the labels and the border.
+ * Keep text and counts clear of both classic and overlay scrollbars. */
+@layer components {
+  .sidebar-scroll {
+    padding-inline: 10px 12px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--color-stone-500) 35%, transparent) transparent;
+  }
+  .sidebar-scroll:is(:hover, :focus-within) {
+    scrollbar-color: color-mix(in oklab, var(--color-stone-500) 65%, transparent) transparent;
+  }
+  .sidebar-scroll::-webkit-scrollbar {
+    width: 6px;
+  }
+  .sidebar-scroll::-webkit-scrollbar-thumb {
+    border-radius: 99px;
+    background: color-mix(in oklab, var(--color-stone-500) 40%, transparent);
+  }
+  .sidebar-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .sidebar-link {
+    @apply relative flex h-10 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-sm text-stone-700 hover:bg-stone-200/60 hover:text-stone-950 md:h-[31px] md:text-[13px];
+    &:focus-visible { outline-offset: -2px; }
+    & > svg {
+      @apply size-4 shrink-0 text-stone-500;
+      stroke-width: 1.8;
+    }
+  }
+  .sidebar-count {
+    @apply ml-auto shrink-0 text-xs tabular-nums text-stone-500;
+  }
+  .sidebar-link.sidebar-current {
+    @apply bg-accent-soft font-semibold text-accent-strong;
+    & > svg, & .sidebar-count {
+      color: inherit;
+    }
+  }
+}
+
 /* Rendered Markdown (src/ui/markdown.tsx): reading-sized type, quiet rules. */
 @layer components {
   .tracker-prose {

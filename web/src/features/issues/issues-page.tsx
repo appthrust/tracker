@@ -38,7 +38,7 @@ import { IssueBoard } from './issue-board'
 import { IssuePanel } from './issue-detail'
 import { GroupedIssueList, IssueList, type RowOptions } from './issue-list'
 import { useSectionPages, useSectionToggles, type PagedSection } from './issue-pages'
-import { firstNewIssue, sectionPlans } from './issue-sections'
+import { sectionPlans } from './issue-sections'
 import { focusIssueRow, IssueViewport } from './issue-window'
 import { NO_PROJECT, ProjectScopeSwitcher } from './projects'
 import { withProjects } from '../projects/milestone-rules'
@@ -154,7 +154,7 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
     if (groupBy === 'sprint' && !sprints.data) return []
     return sectionPlans(summaries.data ?? [], groupBy, layout, filter, sprints.data ?? NO_SPRINTS, toggled)
   }, [summaries.data, groupBy, layout, filter, sprints.data, toggled])
-  const { readers, sections } = useSectionPages(plans, sort, layout, groupBy, statuses)
+  const sections = useSectionPages(plans, sort, layout, groupBy, statuses)
   const count = plans.reduce((sum, section) => sum + section.count, 0)
   // A matching header without rows is still a section. Sprint planning always has drop targets.
   const empty = groupBy !== 'sprint' && summaries.data?.length === 0
@@ -167,11 +167,11 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
     milestoneNames: selectedMilestone ? undefined : milestoneNames,
   }
   const onToggle = (section: PagedSection) => toggle(`${groupBy}:${section.key}`, section.collapsed)
-  const navigation = useMemo(() => showRows ? sections.map((section) => ({
-    section,
-    items: groupBy === 'none' || layout === 'board' ? section.columns.flatMap((column) => column.issues) : section.issues,
-  })) : [], [showRows, sections, groupBy, layout])
-  const ordered = useMemo(() => navigation.length === 1 ? navigation[0]!.items : navigation.flatMap(({ items }) => items), [navigation])
+  const navigation = useMemo(() => {
+    if (!showRows) return []
+    return groupBy === 'none' || layout === 'board' ? sections.flatMap((section) => section.columns) : sections
+  }, [showRows, sections, groupBy, layout])
+  const ordered = useMemo(() => navigation.length === 1 ? navigation[0]!.issues : navigation.flatMap(({ issues }) => issues), [navigation])
 
   // Loaded, expanded rows remain command targets even when outside the viewport.
   useEffect(() => {
@@ -202,15 +202,15 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
   }, [search.issue, browse])
   const advancing = useRef<{ key: string; from: string; length: number } | null>(null)
 
-  // A new page can add cards to earlier status columns. Visit the first new card in visual order.
+  // J/K at a page boundary follows the current stream, including an in-flight scroll fetch.
   useEffect(() => {
     const request = advancing.current
     if (!request) return
-    const lane = navigation.find(({ section }) => section.key === request.key)
-    if (lane?.section.page?.isFetching) return
+    const lane = navigation.find((stream) => stream.id === request.key)
+    if (lane?.page?.isFetching) return
     advancing.current = null
     if (!lane || uiStore.state.focusedId !== request.from) return
-    const next = firstNewIssue(lane.section.issues, lane.items, request.length)
+    const next = lane.issues[request.length]
     if (next) moveTo(next)
   }, [navigation, moveTo])
 
@@ -224,12 +224,10 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
         if (ordered.length === 0 || event.shiftKey) return
         event.preventDefault()
         const step = key === 'j' || key === 'ArrowDown' ? 1 : -1
-        const tail = step > 0 && focusedId ? navigation.find(({ items }) => items.at(-1)?.id === focusedId)?.section : undefined
+        const tail = step > 0 && focusedId ? navigation.find(({ issues }) => issues.at(-1)?.id === focusedId) : undefined
         if (tail?.page?.next && !tail.page.error && focusedId) {
-          if (!tail.page.isFetching) {
-            advancing.current = { key: tail.key, from: focusedId, length: tail.issues.length }
-            tail.page.next()
-          }
+          advancing.current = { key: tail.id, from: focusedId, length: tail.issues.length }
+          if (!tail.page.isFetching) tail.page.next()
           return
         }
         advancing.current = null
@@ -288,7 +286,6 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {readers}
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-white px-4 sm:px-6">
         {sprintScreen ? <SprintIcon state={pageSprint?.state ?? 'active'} className="size-4" /> : page.kind === 'atWork' ? <Bot aria-hidden className="size-4 text-stone-500" /> : page.kind === 'waiting' ? <Hand aria-hidden className="size-4 text-stone-500" /> : null}
         <h1 className="min-w-0 shrink-0 truncate text-[15px] font-semibold text-stone-900">{title}</h1>
@@ -346,7 +343,7 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
       ) : null}
       {query.isError && query.data ? <div className="px-4 py-2"><LoadFailed error={query.error} onRetry={() => void query.refetch()} /></div> : null}
       <div className="relative flex min-h-0 flex-1">
-        <div className={cn('min-h-0 min-w-0 flex-1', layout === 'list' ? 'overflow-y-auto' : 'overflow-hidden')} aria-busy={query.isFetching || sections.some((section) => section.page?.isFetching) || undefined}>
+        <div className={cn('min-h-0 min-w-0 flex-1', layout === 'list' ? 'overflow-y-auto' : 'overflow-hidden')} aria-busy={query.isFetching || navigation.some((stream) => stream.page?.isFetching) || undefined}>
           {query.isPending ? (
             <Loading className="px-6" />
           ) : noActiveSprint ? (

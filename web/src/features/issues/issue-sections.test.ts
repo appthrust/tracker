@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { IssueGroupSummary } from '../../api/issue-groups'
 import type { Filter, IssueSummary, Sprint, Status } from '../../api/tracker'
 import { ZERO_TALLY } from '../../model/sprints'
-import { firstNewIssue, groupFilter, issueTotals, sectionPlans, statusColumns } from './issue-sections'
+import { groupFilter, issueTotals, sectionPlans, statusColumns } from './issue-sections'
 
 const progress = { completed: 1, total: 2, points: { completed: 2, total: 5 } }
 const now = '2026-10-01T00:00:00.000Z'
@@ -53,15 +53,7 @@ describe('expanded issue pages', () => {
     expect(groupFilter({ sprint: ['active'] }, 'sprint', 's2', 's3')).toBeNull()
   })
 
-  test('keyboard paging reaches a new card inserted before the previous tail; a failed page keeps focus', () => {
-    const old = issue(7, 'done')
-    const first = issue(8, 'done')
-    const earlierColumn = issue(9, 'todo')
-    expect(firstNewIssue([old, first, earlierColumn], [earlierColumn, old, first], 1)).toBe(earlierColumn)
-    expect(firstNewIssue([old], [old], 1)).toBeUndefined()
-  })
-
-  test('flat board totals include unloaded work; empty columns remain targets and paged rows retain server order', () => {
+  test('status pages keep their own cursors and project scope; empty columns remain drop targets without fetching rows', () => {
     const statuses: Status[] = [
       { id: 'todo', name: 'Todo', category: 'unstarted', position: 0, color: 'gray' },
       { id: 'done', name: 'Done', category: 'completed', position: 1, color: 'green' },
@@ -73,7 +65,11 @@ describe('expanded issue pages', () => {
     ]
     const [plan] = sectionPlans(summaries, 'none', 'board', {}, [], {})
     expect(plan!.count).toBe(130)
-    const columns = statusColumns(statuses, [issue(7), issue(9, 'done'), issue(1)], plan!.byStatus)
-    expect(columns.map(({ count, issues }) => [count, issues.map((row) => row.number)])).toEqual([[48, [7, 1]], [82, [9]], [0, []]])
+    const filter: Filter = { project: ['p'], team: ['t'], status: ['todo', 'done'] }
+    const columns = statusColumns(statuses, filter, plan!.byStatus)
+    expect(columns.map((column) => column.filter)).toEqual([{ ...filter, status: ['todo'] }, { ...filter, status: ['done'] }, null])
+    expect(statusColumns(statuses, null, plan!.byStatus).every((column) => !column.filter)).toBe(true)
+    const narrowed = statusColumns(statuses, { ...filter, category: ['completed'] }, plan!.byStatus)
+    expect(narrowed.map((column) => column.filter?.status)).toEqual([undefined, ['done'], undefined])
   })
 })

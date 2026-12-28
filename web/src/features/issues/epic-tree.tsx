@@ -4,16 +4,16 @@
 // behind a disclosure that starts closed and is not remembered; closed
 // branches are not mounted, so nothing under them is fetched or refreshed.
 // Every count is the server's, limited to the project scope.
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ChevronDown, ChevronRight, CircleDashed, Plus } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import { issueGroupsQuery, type IssueGroupSummary } from '../../api/issue-groups'
-import { issuesQuery } from '../../api/queries'
+import { PageControls, useIssuePages } from './issue-pages'
 import type { Filter, IssueSummary, Sort, Status } from '../../api/tracker'
 import { useText } from '../../i18n'
 import { WORK_ITEM_TYPES } from '../../model/issues'
 import { listHref, paths } from '../../routes/paths'
-import { ActionError, Avatar, Button, cn, HrefLink, Loading, LoadFailed } from '../../ui'
+import { ActionError, Avatar, cn, HrefLink, Loading, LoadFailed } from '../../ui'
 import { OpenRequestMarker, RunLine } from '../agents/run-status'
 import { EstimateBadge } from '../sprints/sprint-ui'
 import { countOpen, splitGroups, storyBranch, workFilter } from './epic-explorer'
@@ -235,9 +235,8 @@ function Branch({
 
 function WorkItems({ filter, sort, tree }: { filter: Filter; sort: Sort; tree: EpicTreeContext }) {
   const { t } = useText()
-  const query = useInfiniteQuery(issuesQuery(filter, sort))
-  if (!query.data) return <Pending error={query.error} onRetry={() => void query.refetch()} indent={WORK_INDENT} />
-  const items = query.data.pages.flatMap((page) => page.items)
+  const page = useIssuePages(filter, sort)
+  const { items } = page
   return (
     <>
       {items.length > 0 ? (
@@ -247,16 +246,9 @@ function WorkItems({ filter, sort, tree }: { filter: Filter; sort: Sort; tree: E
           ))}
         </ul>
       ) : (
-        <Line indent={WORK_INDENT}>{t('tracker.list.emptyTitle')}</Line>
+        !page.isPending && !page.error && <Line indent={WORK_INDENT}>{t('tracker.list.emptyTitle')}</Line>
       )}
-      {query.isError ? <ActionError error={query.error} className="m-3" /> : null}
-      {query.hasNextPage ? (
-        <div className={cn('border-t border-stone-100 py-2 pr-3', WORK_INDENT)}>
-          <Button size="sm" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-            {t('tracker.common.loadMore')}
-          </Button>
-        </div>
-      ) : null}
+      <PageControls page={page} />
     </>
   )
 }

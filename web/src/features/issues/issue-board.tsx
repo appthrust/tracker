@@ -23,8 +23,8 @@ import { useSprintMove } from '../sprints/sprint-sections'
 import { setUi, uiStore, useUi } from '../ui-state'
 import { hierarchyProblem } from './hierarchy'
 import { DRAG_TYPE, isPlainClick, NestedWork, SectionHeading, WorkToggle, type GroupedProps, type RowOptions } from './issue-list'
-import { PageControls, type PagedSection } from './issue-pages'
-import { issueTotals, type StatusColumn } from './issue-sections'
+import { PageControls, type PagedColumn, type PagedSection } from './issue-pages'
+import { issueTotals } from './issue-sections'
 import { IssueSlot } from './issue-window'
 import { AssigneePicker, EstimatePicker, IssueProjectPicker, LabelPill, PriorityPicker, SprintPicker, useIssueEditor } from './properties'
 import { TeamLink } from '../teams/team-picker'
@@ -70,7 +70,7 @@ export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
     }
     if (Object.keys(input).length > 0) update({ id: issue.id, input, parent })
   }
-  const column = (laneKey: string, { status, count, issues }: StatusColumn, head: ReactNode, fill: boolean) => {
+  const column = (laneKey: string, { status, count, issues, page, reader }: PagedColumn, head: ReactNode, fill: boolean) => {
     const target = `${laneKey}:${status.id}`
     return (
       <section
@@ -92,14 +92,17 @@ export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
         className={cn('flex w-72 shrink-0 flex-col rounded-lg bg-stone-100/70 transition-colors', over === target && 'bg-accent-soft ring-1 ring-accent-line')}
       >
         {head}
-        {count > issues.length ? <p className="px-3 py-1 text-xs text-stone-500 tabular-nums">{t('tracker.list.loaded', { loaded: issues.length, count })}</p> : null}
-        <ul className={cn('flex min-h-16 flex-col gap-1.5 px-2 pb-2', fill ? 'flex-1 overflow-y-auto' : 'pt-2')}>
-          {issues.map((issue, index) => (
-            <IssueSlot key={issue.id} issue={issue} card index={index} count={count}>
-              <BoardCard issue={issue} onOpen={onOpen} rows={rows} />
-            </IssueSlot>
-          ))}
-        </ul>
+        <div className={cn('min-h-16', fill ? 'flex-1 overflow-y-auto' : 'pt-2')}>
+          {reader}
+          <ul className="flex flex-col gap-1.5 px-2 pb-2">
+            {issues.map((issue, index) => (
+              <IssueSlot key={issue.id} issue={issue} card index={index} count={count}>
+                <BoardCard issue={issue} onOpen={onOpen} rows={rows} />
+              </IssueSlot>
+            ))}
+          </ul>
+          <PageControls page={page} count={count} />
+        </div>
       </section>
     )
   }
@@ -127,7 +130,6 @@ export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
         <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-4 pt-3 pb-3 sm:px-6">
           {lane.columns.map((group) => column(lane.key, group, columnHead(group.status, group.count), true))}
         </div>
-        <PageControls page={lane.page} />
       </div>
     )
   }
@@ -148,12 +150,9 @@ export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
             <SectionHeading section={lane} grouped={grouped} onOpen={onOpen} variant="lane" />
             <div id={`group-rows-${lane.key}`} hidden={lane.collapsed}>
               {lane.collapsed ? null : (
-                <>
-                  <div className="flex gap-3 px-4 pb-3 sm:px-6">
-                    {lane.columns.map((group) => column(lane.key, group, null, false))}
-                  </div>
-                  <div className="sticky left-4 w-fit sm:left-6"><PageControls page={lane.page} /></div>
-                </>
+                <div className="flex gap-3 px-4 pb-3 sm:px-6">
+                  {lane.columns.map((group) => column(lane.key, group, null, false))}
+                </div>
               )}
             </div>
           </section>

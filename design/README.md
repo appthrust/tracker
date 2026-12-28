@@ -224,7 +224,12 @@ not a prerequisite.
   (navigate, change status/assignee/priority/labels on selection), `J/K`
   move, `X` select, `Enter` open, `Esc` close, `/` focus filter.
 - List: grouped by status (category order), inline status/priority/assignee
-  chips; board: one column per status, drag to change status.
+  chips; collapse a status to skip a large queue. Board: one column per
+  status, drag to change status. More work loads at the visible end of
+  each list or column, with a manual button and retry on failure.
+- Sidebar: collapse sections by their headings. A check beside a project
+  marks the active scope; select it to open that project's overview.
+  Search opens the command palette. Language and settings are by the avatar.
 - Bug report form: title, environment (combobox with suggestions),
   surface (select), version (prefilled from `?version=` if the reporter
   arrives via a link), steps/expected/actual, screenshots (paste/drop),

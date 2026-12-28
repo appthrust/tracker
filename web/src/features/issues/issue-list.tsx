@@ -110,6 +110,7 @@ export function GroupedIssueList({ sections, grouped, onOpen, rows }: { sections
         >
           <SectionHeading section={section} grouped={grouped} onOpen={onOpen} variant="section" />
           <div id={`group-rows-${section.key}`} hidden={section.collapsed} className={cn(bySprint && !section.count && 'min-h-6')}>
+            {section.reader}
             <ul>
               {section.issues.map((issue, index) => (
                 <IssueSlot key={issue.id} issue={issue} index={index} count={section.count}>
@@ -117,7 +118,7 @@ export function GroupedIssueList({ sections, grouped, onOpen, rows }: { sections
                 </IssueSlot>
               ))}
             </ul>
-            <PageControls page={section.page} />
+            <PageControls page={section.page} count={section.count} />
           </div>
         </section>
       ))}
@@ -127,14 +128,37 @@ export function GroupedIssueList({ sections, grouped, onOpen, rows }: { sections
 
 export function IssueList({ section, onOpen, onNewIssue, rows }: { section: PagedSection; onOpen: (issue: { identifier: string }) => void; onNewIssue: (statusId: string) => void; rows: RowOptions }) {
   const { t } = useText()
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   return (
     <div className="pb-24">
-      {section.columns.map(({ status, count, issues }) => issues.length > 0 && (
+      {section.columns.map(({ status, count, issues, page, reader }) => count > 0 && (
         <section key={status.id} aria-labelledby={`group-${status.id}`}>
           <h2 id={`group-${status.id}`} className="sticky top-0 z-[1] flex h-9 items-center gap-2 border-y border-line bg-stone-50/95 px-4 text-[13px] font-medium text-stone-700 backdrop-blur sm:px-6">
-            <StatusIcon status={status} />
-            <span>{status.name}</span>
-            <span className="text-stone-400 tabular-nums">{count}</span>
+            <button
+              type="button"
+              aria-expanded={!collapsed.has(status.id)}
+              aria-controls={`status-rows-${status.id}`}
+              onClick={(event) => {
+                // A sticky heading can be thousands of pixels below its section's start.
+                // Keep that heading in view when its rows disappear.
+                const section = event.currentTarget.closest('section')
+                if (section && section.getBoundingClientRect().top < event.currentTarget.getBoundingClientRect().top - 2) {
+                  section.scrollIntoView({ block: 'start' })
+                }
+                setCollapsed((current) => {
+                  const next = new Set(current)
+                  if (next.has(status.id)) next.delete(status.id)
+                  else next.add(status.id)
+                  return next
+                })
+              }}
+              className="flex h-full min-w-0 items-center gap-2 text-left"
+            >
+              <ChevronDown aria-hidden className={cn('size-4 text-stone-500', collapsed.has(status.id) && '-rotate-90')} />
+              <StatusIcon status={status} />
+              <span className="truncate">{status.name}</span>
+              <span className="shrink-0 text-xs text-stone-500 tabular-nums">{count}</span>
+            </button>
             <button
               type="button"
               aria-label={t('tracker.list.newInStatus', { status: status.name })}
@@ -145,16 +169,23 @@ export function IssueList({ section, onOpen, onNewIssue, rows }: { section: Page
               <Plus aria-hidden className="size-3.5" />
             </button>
           </h2>
-          <ul>
-            {issues.map((issue, index) => (
-              <IssueSlot key={issue.id} issue={issue} index={index} count={count}>
-                <IssueRow issue={issue} onOpen={onOpen} rows={rows} />
-              </IssueSlot>
-            ))}
-          </ul>
+          <div id={`status-rows-${status.id}`} hidden={collapsed.has(status.id)}>
+            {!collapsed.has(status.id) ? (
+              <>
+                {reader}
+                <ul>
+                  {issues.map((issue, index) => (
+                    <IssueSlot key={issue.id} issue={issue} index={index} count={count}>
+                      <IssueRow issue={issue} onOpen={onOpen} rows={rows} />
+                    </IssueSlot>
+                  ))}
+                </ul>
+                <PageControls page={page} count={count} />
+              </>
+            ) : null}
+          </div>
         </section>
       ))}
-      <PageControls page={section.page} />
     </div>
   )
 }
