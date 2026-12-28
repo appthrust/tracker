@@ -37,34 +37,7 @@ export function HomePage() {
   const scope = useUi((state) => state.scope)
   const results = useQueries({ queries: HOME_QUEUES.map((queue) => homeQueueQuery(queue, scope)) })
   const inboxCount = useQuery(inboxQuery).data?.length ?? 0
-  const rowsRef = useRef<HTMLDivElement>(null)
-
-  // Publish what is on screen for the palette and keyboard commands; an issue can sit in two previews.
-  const shown = results.flatMap((result) => result.data?.items.slice(0, HOME_PREVIEW_ROWS) ?? [])
-  const stamp = results.map((result) => result.dataUpdatedAt).join()
-  useEffect(() => {
-    const context = [...new Map(shown.map((issue) => [issue.id, issue])).values()]
-    setUi((state) => ({ context, selectedIds: [], focusedId: context.some((issue) => issue.id === state.focusedId) ? state.focusedId : null }))
-    // `shown` is rebuilt every render; its content changes only with the scope or a queue's data.
-  }, [scope, stamp])
-  useEffect(() => () => setUi({ context: [], focusedId: null, selectedIds: [] }), [])
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isPlainShortcut(event) || event.shiftKey) return
-      const step = event.key === 'j' || event.key === 'ArrowDown' ? 1 : event.key === 'k' || event.key === 'ArrowUp' ? -1 : 0
-      const links = step ? [...(rowsRef.current?.querySelectorAll<HTMLElement>('[data-home-issue]') ?? [])] : []
-      if (links.length === 0) return
-      event.preventDefault()
-      const index = links.indexOf(document.activeElement as HTMLElement)
-      const next = links[index === -1 ? (step > 0 ? 0 : links.length - 1) : Math.min(Math.max(index + step, 0), links.length - 1)]!
-      next.focus({ preventScroll: true })
-      next.scrollIntoView({ block: 'nearest' })
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [])
-
+  const rowsRef = useQueueNavigation(results, scope)
   const text: Record<HomeQueueId, { title: string; lead: string; empty: string }> = {
     decisions: { title: t('tracker.home.decisions'), lead: t('tracker.home.decisionsLead'), empty: t('tracker.home.decisionsEmpty') },
     started: { title: t('tracker.home.started'), lead: t('tracker.home.startedLead'), empty: t('tracker.home.startedEmpty') },
@@ -190,8 +163,39 @@ function SearchForm({ scope }: { scope: string | null }) {
   )
 }
 
+/** Home and team previews share keyboard navigation and a single palette selection. */
+export function useQueueNavigation(results: { data?: { items: IssueSummary[] }; dataUpdatedAt: number }[], scope: string | null) {
+  const rowsRef = useRef<HTMLDivElement>(null)
+  const stamp = results.map((result) => result.dataUpdatedAt).join()
+  useEffect(() => {
+    const shown = results.flatMap((result) => result.data?.items.slice(0, HOME_PREVIEW_ROWS) ?? [])
+    const context = [...new Map(shown.map((issue) => [issue.id, issue])).values()]
+    setUi((state) => ({ context, selectedIds: [], focusedId: context.some((issue) => issue.id === state.focusedId) ? state.focusedId : null }))
+  }, [scope, stamp])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isPlainShortcut(event) || event.shiftKey) return
+      const step = event.key === 'j' || event.key === 'ArrowDown' ? 1 : event.key === 'k' || event.key === 'ArrowUp' ? -1 : 0
+      if (!step) return
+      const links = [...(rowsRef.current?.querySelectorAll<HTMLElement>('[data-home-issue]') ?? [])]
+      if (!links.length) return
+      event.preventDefault()
+      const index = links.indexOf(document.activeElement as HTMLElement)
+      const next = links[index === -1 ? (step > 0 ? 0 : links.length - 1) : Math.min(Math.max(index + step, 0), links.length - 1)]!
+      next.focus({ preventScroll: true })
+      next.scrollIntoView({ block: 'nearest' })
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      setUi({ context: [], focusedId: null, selectedIds: [] })
+    }
+  }, [])
+  return rowsRef
+}
+
 /** `count` is what was fetched, so past the preview it only says "more than that". */
-function QueueSection({ title, lead, count, href, aside, children }: { title: string; lead: string; count: number | undefined; href: string; aside: ReactNode; children: ReactNode }) {
+export function QueueSection({ title, lead, count, href, aside, children }: { title: string; lead: string; count: number | undefined; href: string; aside?: ReactNode; children: ReactNode }) {
   const { t } = useText()
   const headingId = useId()
   const shownCount = count === undefined ? undefined : count > HOME_PREVIEW_ROWS ? `${HOME_PREVIEW_ROWS}+` : String(count)

@@ -65,6 +65,8 @@ import type {
   Priority,
   Progress,
   Project,
+  ProjectPhase,
+  Team,
   Report,
   RequestKind,
   RequestState,
@@ -193,6 +195,7 @@ const FILTER_KEYS: Record<keyof Filter, true> = {
   surface: true,
   parent: true,
   project: true,
+  team: true,
   epic: true,
   story: true,
   sprint: true,
@@ -248,6 +251,7 @@ type StoredIssue = {
   delegator: Person | null
   labelIds: string[]
   projectId: string | null
+  teamId: string | null
   parentId: string | null
   dueOn: string | null
   report: Report | null
@@ -283,7 +287,8 @@ type StoredIdempotency = { body: string; status: number; response: string; at: n
 /** Who a request acts as: the signed-in person, or an agent's Access Key assertion with its scopes. */
 type Caller = { actor: Actor; role: Role; agent: StoredAgent | null; scopes: readonly string[] }
 type StoredAttachment = Attachment & { bytes: Uint8Array<ArrayBuffer>; deleted: boolean }
-type StoredProject = { id: string; name: string; description: string; color: LabelColor; archivedAt: string | null; createdAt: string; updatedAt: string }
+type StoredProject = Omit<Project, 'archived' | 'issueCount' | 'openIssueCount' | 'progress'> & { archivedAt: string | null }
+type StoredTeam = Omit<Team, 'joined' | 'memberCount' | 'openIssueCount'> & { members: Map<string, Person> }
 type Block = { blockerId: string; blockedId: string }
 /** `state` is derived from `startedAt`/`closedAt`, as on the server. */
 type StoredSprint = { id: string; number: number; name: string; goal: string; lengthWeeks: SprintLength; startsOn: string; endsOn: string; startedAt: string | null; closedAt: string | null; createdAt: string; updatedAt: string }
@@ -435,7 +440,7 @@ function seedTracker({ withProjects = process.env.MOCK_PROJECTS !== 'none' }: { 
   const statuses: Status[] = STATUS_SEED.map(([name, category, color], position) => ({ id: ulid(T0, seq++), name, category, position, color }))
   const labels: (Label & { createdAt: string })[] = LABEL_SEED.map(([name, color]) => ({ id: ulid(T0, seq++), name, color, createdAt: at(0) }))
   const projects: StoredProject[] = withProjects
-    ? PROJECT_SEED.map(([name, color]) => ({ id: ulid(T0, seq++), name, description: '', color, archivedAt: null, createdAt: at(0), updatedAt: at(0) }))
+    ? PROJECT_SEED.map(([name, color]) => ({ id: ulid(T0, seq++), name, description: '', outcome: '', targetDate: null, phase: null, color, archivedAt: null, createdAt: at(0), updatedAt: at(0) }))
     : []
   const people = [MOCK_PEOPLE.alex, MOCK_PEOPLE.sam, MOCK_PEOPLE.jordan].map(personActor)
   const issues: StoredIssue[] = []
@@ -457,6 +462,7 @@ function seedTracker({ withProjects = process.env.MOCK_PROJECTS !== 'none' }: { 
       delegator: null,
       labelIds: [labels[i % labels.length]!.id],
       projectId: projects[seedProjectIndex(i + 1) ?? -1]?.id ?? null,
+      teamId: null,
       parentId: null,
       dueOn: null,
       report:
@@ -498,6 +504,7 @@ function seedTracker({ withProjects = process.env.MOCK_PROJECTS !== 'none' }: { 
       delegator: null,
       labelIds: [],
       projectId: null,
+      teamId: null,
       parentId,
       dueOn: null,
       report: null,
@@ -552,6 +559,7 @@ function seedTracker({ withProjects = process.env.MOCK_PROJECTS !== 'none' }: { 
     statuses,
     labels,
     projects,
+    teams: [] as StoredTeam[],
     issues,
     blocks: [] as Block[],
     activities,
@@ -664,6 +672,7 @@ function seedAgents(seeded: MockState, ergoHandle: unknown = process.env.MOCK_ER
       delegator: null,
       labelIds: [],
       projectId: platformApi,
+      teamId: null,
       parentId: null,
       dueOn: null,
       report: null,
@@ -940,6 +949,7 @@ function summary(issue: StoredIssue): IssueSummary {
     openRequestCount: state.requests.filter((request) => request.issueId === issue.id && request.state === 'open').length,
     labelIds: [...issue.labelIds],
     projectId: issue.projectId,
+    teamId: issue.teamId,
     parent: parent ? ref(parent) : null,
     epic: epic ? ref(epic) : null,
     story: story ? ref(story) : null,
@@ -1090,12 +1100,25 @@ function attachmentView({ bytes: _bytes, deleted: _deleted, ...attachment }: Sto
   return attachment
 }
 
+function teamView({ members, ...team }: StoredTeam): Team {
+  const openIssueCount = state.issues.reduce((n, issue) => n + Number(!issue.deleted && issue.teamId === team.id && !closedStatus(issue.statusId)), 0)
+  return { ...team, joined: members.has(who().actor.sub), memberCount: members.size, openIssueCount }
+}
+
 function projectView(project: StoredProject): Project {
   const issues = live().filter((issue) => issue.projectId === project.id)
+  const progress: Progress = { total: 0, completed: 0, points: { completed: 0, total: 0 } }
+  for (const issue of issues) {
+    if (levelOf(issue.type) === 0) countProgress(progress, issue)
+  }
   return {
     id: project.id,
     name: project.name,
     description: project.description,
+    outcome: project.outcome,
+    targetDate: project.targetDate,
+    phase: project.phase,
+    progress,
     color: project.color,
     archived: project.archivedAt !== null,
     issueCount: issues.length,
@@ -1158,8 +1181,15 @@ function projectRefProblem(value: unknown, current: string | null): Problem | un
   return undefined
 }
 
+function teamRefProblem(id: unknown, previous: string | null): Problem | undefined {
+  if (id !== null && id !== previous && !state.teams.some((team) => team.id === id && !team.archived)) {
+    return { path: 'teamId', message: 'Team must be active and belong to this workspace' }
+  }
+}
+
 function projectInputProblem(input: Record<string, unknown>, creating: boolean): Problem | undefined {
-  const known = creating ? ['name', 'description', 'color'] : ['name', 'description', 'color', 'archived']
+  const known = ['name', 'description', 'color', 'phase', 'outcome', 'targetDate']
+  if (!creating) known.push('archived')
   const unknownKey = Object.keys(input).find((key) => !known.includes(key))
   if (unknownKey) return { path: unknownKey, message: `unknown field ${unknownKey}` }
   if (creating || 'name' in input) {
@@ -1167,6 +1197,9 @@ function projectInputProblem(input: Record<string, unknown>, creating: boolean):
   }
   if ('description' in input && (typeof input.description !== 'string' || bytes(input.description) > PROJECT_DESCRIPTION_MAX_BYTES))
     return { path: 'description', message: `description must be at most ${PROJECT_DESCRIPTION_MAX_BYTES} bytes` }
+  if ('outcome' in input && (typeof input.outcome !== 'string' || input.outcome.includes('\0') || bytes(input.outcome) > 1024)) return { path: 'outcome', message: 'Outcome must be valid text of at most 1024 bytes' }
+  if (input.targetDate != null && (!isDay(input.targetDate) || input.targetDate.startsWith('0000-'))) return { path: 'targetDate', message: 'Expected a calendar date' }
+  if (input.phase != null && !['planned', 'active', 'completed'].includes(input.phase as string)) return { path: 'phase', message: 'Unknown phase' }
   if ('color' in input && !LABEL_COLORS.includes(input.color as LabelColor)) return { path: 'color', message: 'unknown color' }
   if ('archived' in input && typeof input.archived !== 'boolean') return { path: 'archived', message: 'archived must be a boolean' }
   return undefined
@@ -1226,7 +1259,7 @@ function parseFilter(raw: string | null): Filter | Problem {
   if (reporter && (reporter.length > REPORTER_FILTER_MAX || reporter.some((value) => value.length === 0 || value.length > 4096)))
     return { path: 'filter.reporter', message: `reporter must list at most ${REPORTER_FILTER_MAX} subjects of 1 to 4096 characters` }
   if (typeof filter.createdAfter === 'string' && Number.isNaN(Date.parse(filter.createdAfter))) return { path: 'filter.createdAfter', message: 'createdAfter must be RFC 3339' }
-  for (const key of ['epic', 'story'] as const) {
+  for (const key of ['epic', 'story', 'team'] as const) {
     if ((filter[key] as string[] | undefined)?.some((value) => value !== 'none' && !ULID_PATTERN.test(value))) return { path: `filter.${key}`, message: `${key} must list issue ids or none` }
   }
   if ((filter.sprint as string[] | undefined)?.some((value) => value !== 'none' && value !== 'active' && !ULID_PATTERN.test(value))) return { path: 'filter.sprint', message: 'sprint must list sprint ids, active or none' }
@@ -1355,6 +1388,10 @@ async function createIssue(request: Request): Promise<Response> {
   const parent = issueById((input.parentId as string | null | undefined) ?? null)
   if (parent && !canParent(type, parent.type)) return invalid('parentId', hierarchyMessage(type))
   if (input.dueOn !== undefined && input.dueOn !== null && (typeof input.dueOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.dueOn))) return invalid('dueOn', 'dueOn must be YYYY-MM-DD')
+  if ('teamId' in input) {
+    const problem = teamRefProblem(input.teamId, null)
+    if (problem) return invalid(problem.path, problem.message)
+  }
   if (input.projectId !== undefined) {
     const problem = projectRefProblem(input.projectId, null)
     if (problem) return invalid(problem.path, problem.message)
@@ -1380,6 +1417,7 @@ async function createIssue(request: Request): Promise<Response> {
     delegator: assigned.delegator,
     labelIds: [...new Set((input.labelIds as string[] | undefined) ?? [])],
     projectId: typeof input.projectId === 'string' ? input.projectId : null,
+    teamId: typeof input.teamId === 'string' ? input.teamId : null,
     parentId: (input.parentId as string | undefined) ?? null,
     dueOn: (input.dueOn as string | undefined) ?? null,
     report: type === 'bug' ? cleanReport(input.report as Record<string, unknown>) : null,
@@ -1400,7 +1438,7 @@ async function createIssue(request: Request): Promise<Response> {
 async function updateIssue(issue: StoredIssue, request: Request): Promise<Response> {
   const input = await body(request)
   if (!input) return invalid('', 'A JSON object is required')
-  const known = ['title', 'description', 'type', 'priority', 'statusId', 'assigneeSub', 'labelIds', 'parentId', 'blocks', 'dueOn', 'report', 'projectId', 'estimate', 'sprintId', 'expectedUpdatedAt', 'ergoInputSHA256']
+  const known = ['title', 'description', 'type', 'priority', 'statusId', 'assigneeSub', 'labelIds', 'parentId', 'blocks', 'dueOn', 'report', 'projectId', 'teamId', 'estimate', 'sprintId', 'expectedUpdatedAt', 'ergoInputSHA256']
   const unknownKey = Object.keys(input).find((key) => !known.includes(key))
   if (unknownKey) return invalid(unknownKey, `unknown field ${unknownKey}`)
   if ('ergoInputSHA256' in input && input.ergoInputSHA256 !== (await ergoInputSHA256(issue.title, issue.description))) return conflict('the title or description is not what was confirmed')
@@ -1443,6 +1481,10 @@ async function updateIssue(issue: StoredIssue, request: Request): Promise<Respon
     if (input.blocks.some((id) => state.blocks.some((block) => block.blockerId === id && block.blockedId === issue.id))) return invalid('blocks', 'blocking would create a cycle')
   }
   if ('dueOn' in input && input.dueOn !== null && (typeof input.dueOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.dueOn))) return invalid('dueOn', 'dueOn must be YYYY-MM-DD')
+  if ('teamId' in input) {
+    const problem = teamRefProblem(input.teamId, issue.teamId)
+    if (problem) return invalid(problem.path, problem.message)
+  }
   if ('projectId' in input) {
     const problem = projectRefProblem(input.projectId, issue.projectId)
     if (problem) return invalid(problem.path, problem.message)
@@ -1551,6 +1593,10 @@ async function updateIssue(issue: StoredIssue, request: Request): Promise<Respon
   if ('dueOn' in input && (input.dueOn ?? null) !== issue.dueOn) {
     change('due', issue.dueOn, input.dueOn ?? null)
     issue.dueOn = (input.dueOn as string | null) ?? null
+  }
+  if ('teamId' in input && input.teamId !== issue.teamId) {
+    change('team', issue.teamId, input.teamId)
+    issue.teamId = input.teamId as string | null
   }
   if ('projectId' in input && (input.projectId ?? null) !== issue.projectId) {
     const next = (input.projectId as string | null) ?? null
@@ -2403,6 +2449,52 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
     return json({ id: label.id, name: label.name, color: label.color } satisfies Label)
   }
 
+  if (route === 'GET /teams') {
+    return json({ items: state.teams.map(teamView).sort((a, b) => a.name.localeCompare(b.name)) })
+  }
+  if ((match = route.match(/^GET \/teams\/([^/]+)\/members$/))) {
+    const team = state.teams.find((candidate) => candidate.id === match![1])
+    if (!team) return notFound()
+    const items = [...team.members.values()].sort((a, b) => a.name.localeCompare(b.name) || a.sub.localeCompare(b.sub))
+    return json({ items })
+  }
+  if ((match = route.match(/^PUT \/teams\/([^/]+)\/membership$/))) {
+    if (who().agent) return forbidden()
+    const team = state.teams.find((candidate) => candidate.id === match![1])
+    if (!team) return notFound()
+    const input = await body(request)
+    if (!input || Object.keys(input).length !== 1 || typeof input.joined !== 'boolean') return invalid('joined', 'Expected a boolean')
+    const { sub, name } = who().actor
+    if (team.members.has(sub) === input.joined) return json(teamView(team))
+    if (input.joined) {
+      if (team.archived) return conflict('Team is archived')
+      team.members.set(sub, { sub, name })
+    } else team.members.delete(sub)
+    return json(teamView(team))
+  }
+  if (route === 'POST /teams' || (match = route.match(/^PATCH \/teams\/([^/]+)$/))) {
+    if (who().agent) return forbidden()
+    const { sub, name: creator } = who().actor
+    const creating = route === 'POST /teams'
+    const current = creating ? undefined : state.teams.find((candidate) => candidate.id === match![1])
+    if (!creating && !current) return notFound()
+    if (current && current.creatorSub !== sub && !isAdmin()) return forbidden()
+    const input = await body(request)
+    const allowed = creating ? ['name', 'description'] : ['name', 'description', 'archived']
+    if (!input || Object.keys(input).some((key) => !allowed.includes(key))) return invalid('', 'Invalid team fields')
+    const name = typeof input.name === 'string' ? input.name.trim() : 'name' in input ? '' : current?.name
+    if (!name || name.includes('\0') || Array.from(name).length > 60) return invalid('name', 'Expected 1 to 60 characters')
+    if ('description' in input && (typeof input.description !== 'string' || input.description.includes('\0') || bytes(input.description) > 4096)) return invalid('description', 'Expected at most 4096 bytes')
+    if ('archived' in input && typeof input.archived !== 'boolean') return invalid('archived', 'Expected a boolean')
+    if (state.teams.some((team) => team !== current && team.name === name)) return conflict('Team name in use')
+    const team: StoredTeam = current ?? { id: nextId(), name, description: '', archived: false, creatorSub: sub, members: new Map([[sub, { sub, name: creator }]]) }
+    team.name = name
+    if (typeof input.description === 'string') team.description = input.description
+    if (typeof input.archived === 'boolean') team.archived = input.archived
+    if (!current) state.teams.push(team)
+    return json(teamView(team), current ? 200 : 201)
+  }
+
   // Projects (any caller writes; archiving and deleting are Admin only)
   if (route === 'GET /projects') {
     const includeArchived = url.searchParams.get('includeArchived') === 'true'
@@ -2417,7 +2509,12 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
     const name = (input.name as string).trim()
     if (state.projects.some((project) => project.name === name)) return conflict('a project with this name exists')
     const time = now()
-    const project: StoredProject = { id: nextId(), name, description: (input.description as string | undefined) ?? '', color: (input.color as LabelColor | undefined) ?? 'gray', archivedAt: null, createdAt: time, updatedAt: time }
+    const project: StoredProject = {
+      id: nextId(), name, description: (input.description as string | undefined) ?? '',
+      outcome: (input.outcome as string | undefined) ?? '', phase: (input.phase as ProjectPhase | undefined) ?? null,
+      targetDate: (input.targetDate as string | undefined) ?? null, color: (input.color as LabelColor | undefined) ?? 'gray',
+      archivedAt: null, createdAt: time, updatedAt: time,
+    }
     state.projects.push(project)
     return json(projectView(project), 201)
   }
@@ -2441,6 +2538,9 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
     if (typeof input.name === 'string' && state.projects.some((other) => other !== project && other.name === (input.name as string).trim())) return conflict('a project with this name exists')
     if (typeof input.name === 'string') project.name = input.name.trim()
     if (typeof input.description === 'string') project.description = input.description
+    if (typeof input.outcome === 'string') project.outcome = input.outcome
+    if ('phase' in input) project.phase = input.phase as ProjectPhase | null
+    if ('targetDate' in input) project.targetDate = input.targetDate as string | null
     if (typeof input.color === 'string') project.color = input.color as LabelColor
     if (typeof input.archived === 'boolean' && input.archived !== (project.archivedAt !== null)) project.archivedAt = input.archived ? now() : null
     project.updatedAt = now()

@@ -1,14 +1,14 @@
 // Filter bar over a list or board. Every control maps to one API.md `Filter`
 // facet: text (`q`, focused by `/`), status/category, assignee, reporter,
-// priority, label, project (shown once the workspace has projects), epic and
-// story (with "none"), sprint (the active one, any sprint, or the backlog;
+// priority, label, team and project (each shown once the workspace has any),
+// epic and story (with "none"), sprint (the active one, any sprint, or the backlog;
 // hidden on a sprint's own page), agent work (one control for the assignee
 // kind, agent work in progress, open requests and the assigned agent), type,
 // environment, surface, created-after and top-level only (`parent: none`).
 // Facets combine with AND, values within a facet with OR. Sort and the
 // grouping (none, by epic, story or sprint) sit on the right.
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownUp, BookMarked, Bot, CalendarDays, Circle, CircleDashed, FolderKanban, Globe, Hand, Layers, ListTree, LoaderCircle, MessageCircleQuestion, MonitorSmartphone, Rows3, Search, SignalHigh, Tag, Unplug, UserRound, UserRoundPen, X, Zap } from 'lucide-react'
+import { ArrowDownUp, BookMarked, Bot, CalendarDays, Circle, CircleDashed, FolderKanban, Globe, Hand, Layers, ListTree, LoaderCircle, MessageCircleQuestion, MonitorSmartphone, Rows3, Search, SignalHigh, Tag, Unplug, UserRound, UserRoundPen, UsersRound, X, Zap } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { epicsQuery, sprintsQuery, storiesQuery } from '../../api/queries'
 import type { ActorKind, Filter, GroupBy, IssueSummary, IssueType, Priority, Sort, StatusCategory, Surface } from '../../api/tracker'
@@ -17,6 +17,7 @@ import { CATEGORIES, ENVIRONMENT_SUGGESTIONS, GROUP_BYS, isEmptyFilter, ISSUE_TY
 import { BACKLOG } from '../../model/sprints'
 import { Avatar, cn, Kbd, Picker, type PickerOption } from '../../ui'
 import { SprintIcon } from '../sprints/sprint-ui'
+import { NO_TEAM, teamOptions } from '../teams/team-picker'
 import { NO_PROJECT, ProjectSwatch } from './projects'
 import { assigneeValue, usePeopleOptions } from './properties'
 import { useReference } from './use-reference'
@@ -62,7 +63,7 @@ export function FilterBar({
   hideSprint?: boolean
 }) {
   const { t, locale } = useText()
-  const { statuses, labels, me, projects, agents } = useReference()
+  const { statuses, labels, me, projects, agents, teams, activeTeams } = useReference()
   const [q, setQ] = useState(filter.q ?? '')
   const [peopleQuery, setPeopleQuery] = useState('')
   const [peopleOpen, setPeopleOpen] = useState(false)
@@ -115,6 +116,12 @@ export function FilterBar({
     { value: NO_PROJECT, label: t('tracker.project.none'), icon: <CircleDashed className="text-stone-400" /> },
   ]
   const showProjects = projects.some((project) => !project.archived) || (filter.project?.length ?? 0) > 0
+  const teamFacetOptions: PickerOption[] = [
+    ...teamOptions(teams, filter.team ?? [], t('tracker.project.archived')),
+    { value: NO_TEAM, label: t('tracker.team.none'), icon: <CircleDashed className="text-stone-400" /> },
+  ]
+  const showTeams = activeTeams.length > 0 || (filter.team?.length ?? 0) > 0
+  const selectedTeam = filter.team?.length === 1 ? teamFacetOptions.find((option) => option.value === filter.team![0]) : undefined
   const groupOptions = (items: IssueSummary[] | undefined, none: string): PickerOption[] => [
     ...(items ?? []).map((issue) => ({
       value: issue.id,
@@ -231,6 +238,18 @@ export function FilterBar({
       >
         <FacetButton icon={<Tag />} label={t('tracker.property.labels')} count={filter.label?.length ?? 0} />
       </Picker>
+      {showTeams ? (
+        <Picker
+          label={t('tracker.filter.team')}
+          options={teamFacetOptions}
+          selected={filter.team ?? []}
+          multiple
+          onPick={(value) => onFilter({ ...filter, team: toggle(filter.team, value) })}
+          empty={t('tracker.property.teamNoMatch')}
+        >
+          <FacetButton icon={<UsersRound />} label={selectedTeam?.label ?? t('tracker.team.label')} count={filter.team?.length ?? 0} />
+        </Picker>
+      ) : null}
       {showProjects ? (
         <Picker
           label={t('tracker.filter.project')}

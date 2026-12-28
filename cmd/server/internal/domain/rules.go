@@ -76,6 +76,9 @@ const (
 	DeleteAttachment Action = "delete_attachment"
 	CreateView       Action = "create_view"
 	ManageView       Action = "manage_view"
+	CreateTeam       Action = "create_team"
+	ManageTeam       Action = "manage_team"
+	ChangeMembership Action = "change_team_membership"
 	CreateProject    Action = "create_project"
 	EditProject      Action = "edit_project"
 	ArchiveProject   Action = "archive_project"
@@ -132,6 +135,11 @@ func Can(actor Actor, action Action, target Target) bool {
 		return !agent || actor.Sub == target.OwnerSub || actor.Sub == target.ReporterSub
 	case ManageSprint:
 		return !agent
+	case CreateTeam, ChangeMembership, ManageTeam:
+		if actor.Key || agent || ActorKind(actor.Sub) != "person" {
+			return false
+		}
+		return action != ManageTeam || admin || actor.Sub == target.OwnerSub
 	case Read, Create, EditIssue, CreateProject, EditProject:
 		return true
 	case ManageWorkspace, DeleteIssue, ArchiveProject, DeleteProject:
@@ -235,12 +243,34 @@ type FieldError struct {
 
 func (e *FieldError) Error() string { return e.Message }
 
+func ValidateTeam(team Team) error {
+	if !Text(team.Name, 1, 60) || strings.ContainsRune(team.Name, '\x00') {
+		return &FieldError{Path: "name", Message: "Team name must contain 1 to 60 characters"}
+	}
+	if len(team.Description) > 4096 || !utf8.ValidString(team.Description) || strings.ContainsRune(team.Description, '\x00') {
+		return &FieldError{Path: "description", Message: "Team description must be valid UTF-8 text without NUL and at most 4096 bytes"}
+	}
+	return nil
+}
+
 func ValidateProject(project Project) error {
 	if !Text(project.Name, 1, 60) {
 		return errors.New("Project name must contain 1 to 60 characters")
 	}
 	if !utf8.ValidString(project.Description) || len(project.Description) > 4096 {
 		return errors.New("Project description must be valid UTF-8 and at most 4096 bytes")
+	}
+	if len(project.Outcome) > 1024 || !utf8.ValidString(project.Outcome) || strings.ContainsRune(project.Outcome, '\x00') {
+		return errors.New("Project outcome must be valid UTF-8 text without NUL and at most 1024 bytes")
+	}
+	if project.TargetDate != nil {
+		date, err := time.Parse(time.DateOnly, *project.TargetDate)
+		if err != nil || date.Year() < 1 {
+			return errors.New("Project target date must be YYYY-MM-DD with a year from 0001 to 9999")
+		}
+	}
+	if project.Phase != nil && !slices.Contains([]string{"planned", "active", "completed"}, *project.Phase) {
+		return errors.New("Project phase must be planned, active, or completed")
 	}
 	if !slices.Contains(Colors, project.Color) {
 		return errors.New("Project color must be in the palette")
@@ -273,6 +303,11 @@ func ValidateFilter(filter Filter) error {
 	for _, id := range filter.Project {
 		if id != "none" && !ValidID(id) {
 			return errors.New("Invalid project filter")
+		}
+	}
+	for _, id := range filter.Team {
+		if id != "none" && !ValidID(id) {
+			return &FieldError{Path: "filter.team", Message: "Team filter must contain team IDs or none"}
 		}
 	}
 	for _, id := range filter.Sprint {

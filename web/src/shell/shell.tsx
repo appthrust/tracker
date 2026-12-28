@@ -12,7 +12,7 @@
 import { AppSwitcher } from '@appthrust/app-launcher'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { Bookmark, Bot, Bug, Columns3, Command, Hand, House, Inbox, Languages, List, Menu, Plus, Search, Settings, SquareKanban, UserRoundPen, X, Zap } from 'lucide-react'
+import { Bookmark, Bot, Bug, Columns3, Command, FolderKanban, Hand, House, Inbox, Languages, List, Menu, Plus, Search, Settings, SquareKanban, UserRoundPen, Users, X, Zap } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { issueGroupsQuery } from '../api/issue-groups'
 import { inboxQuery, sprintsQuery } from '../api/queries'
@@ -98,7 +98,8 @@ function useGlobalKeys() {
 
 export function Shell({ children }: { children: ReactNode }) {
   const { t, language } = useText()
-  const { me, workspace, views, activeProjects } = useSession()
+  const { me, workspace, views, activeProjects, activeTeams } = useSession()
+  const joined = activeTeams.filter((team) => team.joined)
   const [menuOpen, setMenuOpen] = useState(false)
   const [creatingProject, setCreatingProject] = useState(false)
   const navigate = useNavigate()
@@ -161,6 +162,14 @@ export function Shell({ children }: { children: ReactNode }) {
               <Kbd className="ml-auto">G I</Kbd>
             )}
           </HrefLink>
+          <HrefLink href={paths.teams} className={NAV_LINK} activeProps={NAV_ACTIVE} onClick={() => setMenuOpen(false)}>
+            <Users aria-hidden />
+            {t('tracker.team.plural')}
+          </HrefLink>
+          <HrefLink href={paths.projects} className={NAV_LINK} activeProps={NAV_ACTIVE} onClick={() => setMenuOpen(false)}>
+            <FolderKanban aria-hidden />
+            {t('tracker.project.sidebar')}
+          </HrefLink>
           <HrefLink href={listHref(paths.issues, { project: scope })} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <List aria-hidden />
             {t('tracker.nav.issues')}
@@ -209,6 +218,18 @@ export function Shell({ children }: { children: ReactNode }) {
             ) : null}
           </HrefLink>
         </div>
+        {joined.length ? (
+          <div>
+            <p className="px-2 pb-1 text-[11px] font-medium text-stone-500">{t('tracker.nav.teamWork')}</p>
+            {joined.map((team) => (
+              <HrefLink key={team.id} href={paths.team(team.id)} className={NAV_LINK} activeProps={NAV_ACTIVE} onClick={() => setMenuOpen(false)}>
+                <Users aria-hidden />
+                <span className="truncate">{team.name}</span>
+                <span className="ml-auto text-[11px] tabular-nums text-stone-500">{team.openIssueCount}</span>
+              </HrefLink>
+            ))}
+          </div>
+        ) : null}
         <div>
           <div className="flex items-center justify-between pr-1 pb-1 pl-2">
             <p className="text-[11px] font-medium text-stone-400">{t('tracker.project.sidebar')}</p>
@@ -226,8 +247,8 @@ export function Shell({ children }: { children: ReactNode }) {
             {activeProjects.map((project) => (
               <li key={project.id}>
                 <HrefLink
-                  href={listHref(listPath, { project: project.id })}
-                  className={cn(NAV_LINK, onList && scope === project.id && NAV_ACTIVE.className)}
+                  href={onList ? listHref(listPath, { project: project.id }) : paths.project(project.id)}
+                  className={cn(NAV_LINK, (pathname === paths.project(project.id) || (onList && scope === project.id)) && NAV_ACTIVE.className)}
                   aria-current={onList && scope === project.id ? 'page' : undefined}
                   activeOptions={{ includeSearch: true }}
                   title={t('tracker.project.openCount', { count: project.openIssueCount })}
@@ -335,7 +356,10 @@ export function Shell({ children }: { children: ReactNode }) {
         {children}
       </main>
       <NewIssueDialog />
-      <CreateProjectDialog open={creatingProject} onOpenChange={setCreatingProject} onCreated={(project) => void navigate({ to: listPath, search: { project: project.id } } as never)} />
+      <CreateProjectDialog open={creatingProject} onOpenChange={setCreatingProject} onCreated={(project) => {
+        setMenuOpen(false)
+        void navigate({ to: paths.project(project.id) } as never)
+      }} />
       <CommandPalette />
       <Toaster />
     </div>

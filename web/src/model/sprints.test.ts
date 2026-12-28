@@ -45,6 +45,7 @@ const issue = (number: number, patch: Partial<IssueSummary> = {}): IssueSummary 
   openRequestCount: 0,
   labelIds: [],
   projectId: null,
+  teamId: null,
   parent: null,
   epic: null,
   story: null,

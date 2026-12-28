@@ -40,6 +40,7 @@ import { useSectionPages, useSectionToggles, type PagedSection } from './issue-p
 import { firstNewIssue, sectionPlans } from './issue-sections'
 import { focusIssueRow, IssueViewport } from './issue-window'
 import { NO_PROJECT, ProjectScopeSwitcher } from './projects'
+import { ProjectTabs } from '../projects/project-tabs'
 import { SaveViewDialog } from './save-view-dialog'
 import { usePanelTabs } from './use-panel-tabs'
 import { useReference } from './use-reference'
@@ -133,10 +134,12 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
   )
   const onScope = (next: string | null) => onFilter({ ...filter, project: next ? [next] : undefined })
 
-  // `/issues`, `/board` and `/reported` hand their scope to the shell: new issues (C) default to it and the sidebar's list links keep it.
+  const team = filter.team?.length === 1 ? filter.team[0] : null
+  const storiesOnly = filter.type?.length === 1 && filter.type[0] === 'story'
   useEffect(() => {
-    if (!view) setUi({ scope: search.project ?? null })
-  }, [view, search.project])
+    setUi({ scope, teamScope: team && team !== 'none' ? team : null })
+    return () => setUi({ teamScope: null })
+  }, [scope, team])
 
   const summaries = useQuery(issueGroupsQuery(filter, groupBy === 'none' ? 'status' : groupBy))
   const query = groupBy === 'sprint' && !sprints.data ? sprints : summaries
@@ -152,7 +155,7 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
   const noActiveSprint = page.kind === 'currentSprint' && sprints.isSuccess && !activeSprint
   const showRows = Boolean(query.data) && !noActiveSprint && !empty
   const sprintScreen = page.kind === 'sprint' || page.kind === 'currentSprint'
-  const rows: RowOptions = { showProject: filter.project?.length !== 1, showSprint: !sprintScreen && groupBy !== 'sprint', sprintScreen, project: filter.project }
+  const rows: RowOptions = { showProject: filter.project?.length !== 1, showSprint: !sprintScreen && groupBy !== 'sprint', sprintScreen, project: filter.project, team: filter.team }
   const onToggle = (section: PagedSection) => toggle(`${groupBy}:${section.key}`, section.collapsed)
   const navigation = useMemo(() => showRows ? sections.map((section) => ({
     section,
@@ -252,7 +255,7 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
     setUi({ sprintScope: sprintDefault ?? null })
     return () => setUi({ sprintScope: null })
   }, [sprintDefault])
-  const newIssue = (statusId?: string) => setUi({ newIssue: { statusId, projectId: projectDefault, sprintId: sprintDefault } })
+  const newIssue = (statusId?: string) => setUi({ newIssue: { statusId, projectId: projectDefault, sprintId: sprintDefault, type: storiesOnly ? 'story' : undefined } })
   // "+" on a group: its epic/story becomes the parent, or its sprint the sprint.
   const newInGroup = (section: PagedSection) =>
     setUi({
@@ -300,6 +303,9 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
           </Button>
         </div>
       </header>
+      {scopeProject && (page.kind === 'all' || page.kind === 'board' || view) ? (
+        <ProjectTabs projectId={scopeProject.id} current={view ? 'view' : layout === 'board' ? 'board' : storiesOnly ? 'stories' : 'issues'} team={filter.team} />
+      ) : null}
       {top}
       <FilterBar
         filter={pageSprint ? { ...filter, sprint: undefined } : filter}

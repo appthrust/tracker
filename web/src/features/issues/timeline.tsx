@@ -1,7 +1,7 @@
 // Activity, comments, agent runs and requests in one ascending timeline
 // (API.md `TimelineItem`), then the comment composer. Activity values follow
 // the server's encoding (status → status id, labels → label ids, project →
-// project id, assignee → Actor, delegator → Person, parent/blocks → IssueRef,
+// project id, team → team id, assignee → Actor, delegator → Person, parent/blocks → IssueRef,
 // attachment → Attachment, estimate → the size, sprint → SprintRef) and fall
 // back to the raw value. A delegator change made in the same write as the
 // assignment reads as part of "delegated it to …" and is not repeated. The
@@ -10,7 +10,7 @@
 import { Pencil, Trash2 } from 'lucide-react'
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { useAddComment, useDeleteComment, useEditComment } from '../../api/queries'
-import type { Activity, Agent, Comment, Label, Project, Status, TimelineItem } from '../../api/tracker'
+import type { Activity, Agent, Comment, Label, Project, Status, Team, TimelineItem } from '../../api/tracker'
 import { useText, type Translate } from '../../i18n'
 import { mentionAt } from '../../model/agents'
 import { Avatar, Button, ConfirmDialog, formatDateTime, formatRelative, Kbd, Markdown, TextArea, errorMessageId, showToast } from '../../ui'
@@ -24,16 +24,18 @@ import { StatusIcon } from './visuals'
 
 const COMMENT_MAX_BYTES = 20_480
 
-type Names = { statusById: Map<string, Status>; labelById: Map<string, Label>; projectById: Map<string, Project>; t: Translate }
+type Names = { statusById: Map<string, Status>; labelById: Map<string, Label>; projectById: Map<string, Project>; teamById: Map<string, Team>; t: Translate }
 
 /** A readable name for one activity value. */
 function valueText(value: unknown, field: Activity['field'], names: Names): string {
   if (field === 'project' && (value === null || value === undefined)) return names.t('tracker.project.none')
+  if (field === 'team' && (value === null || value === undefined)) return names.t('tracker.team.none')
   if (value === null || value === undefined || value === '') return names.t('tracker.activity.none')
   if (typeof value === 'string') {
     if (field === 'status') return names.statusById.get(value)?.name ?? value
     if (field === 'labels') return names.labelById.get(value)?.name ?? value
     if (field === 'project') return names.projectById.get(value)?.name ?? names.t('tracker.project.unknown')
+    if (field === 'team') return names.teamById.get(value)?.name ?? names.t('tracker.team.unknown')
     if (field === 'priority') return names.t(`tracker.priority.${value as 'none'}`)
     if (field === 'type') return names.t(`tracker.type.${value as 'bug'}`)
     return value
@@ -106,6 +108,8 @@ function activityText(activity: Activity, names: Names): ReactNode {
       return t('tracker.activity.deleted', { actor })
     case 'project':
       return t('tracker.activity.project', { actor, from, to })
+    case 'team':
+      return t('tracker.activity.team', { actor, from, to })
     case 'estimate':
       return activity.to ? t('tracker.activity.estimate', { actor, to }) : t('tracker.activity.estimateCleared', { actor })
     case 'sprint':
@@ -124,8 +128,8 @@ function delegatorOfAssignment(item: TimelineItem, index: number, items: Timelin
 
 export function Timeline({ issueId, items }: { issueId: string; items: TimelineItem[] }) {
   const { t, locale } = useText()
-  const { statusById, labelById, projectById } = useReference()
-  const names: Names = { statusById, labelById, projectById, t }
+  const { statusById, labelById, projectById, teamById } = useReference()
+  const names: Names = { statusById, labelById, projectById, teamById, t }
   return (
     <ol className="space-y-3">
       {items.map((item, index) => {

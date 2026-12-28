@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import type { Agent, Attachment, Burndown, InboxItem, Issue, IssuePage, IssueSummary, Label, Project, Run, Sprint, Status, TimelineItem, TrackerEvent, TrackerRequest, Velocity, View } from '../api/tracker'
+import type { Agent, Attachment, Burndown, InboxItem, Issue, IssuePage, IssueSummary, Label, Project, Role, Run, Sprint, Status, TimelineItem, TrackerEvent, TrackerRequest, Velocity, View } from '../api/tracker'
 import { ergoInputSHA256 } from '../model/ergo'
 import { addDays, dayInZone } from '../model/sprints'
 import { MOCK_PEOPLE, trackerRoutes } from './mock-tracker'
@@ -22,7 +22,7 @@ async function call(method: string, path: string, body?: unknown, headers: Recor
   return { status: response.status, body: parsed, headers: response.headers }
 }
 
-const as = (sub: string, role: 'Admin' | 'Editor' = 'Editor') => call('POST', '/__mock/caller', { sub, role })
+const as = (sub: string, role: Role = 'Editor') => call('POST', '/__mock/caller', { sub, role })
 const list = async (query = '') => (await call('GET', `/issues${query}`)).body as IssuePage
 const filterQuery = (filter: object, extra = '') => `?filter=${encodeURIComponent(JSON.stringify(filter))}${extra}`
 const statuses = async () => (await call('GET', '/statuses')).body.items as Status[]
@@ -451,6 +451,29 @@ describe('tracker mock: projects', () => {
     expect((await call('PATCH', `/projects/${id}`, { archived: false })).body.archived).toBe(false)
   })
 
+  test('a delivery plan is not an issue transition and counts only work in the selected project', async () => {
+    const { body: project } = await call('POST', '/projects', { name: 'Onboarding', outcome: 'First deploy', targetDate: '2028-02-29', phase: 'planned' })
+    const scoped = { projectId: project.id }
+    const { body: epic } = await call('POST', '/issues', { ...scoped, title: 'Deployment', type: 'epic' })
+    const { body: story } = await call('POST', '/issues', { ...scoped, title: 'First app', type: 'story', parentId: epic.id })
+    const work = { title: 'Create app', parentId: story.id, type: 'task', estimate: 'M' }
+    const { body: task } = await call('POST', '/issues', { ...work, ...scoped })
+    await call('POST', '/issues', { ...work, ...scoped, statusId: (await statusNamed('Done')).id })
+    await call('POST', '/issues', { ...work, ...scoped, statusId: (await statusNamed('Canceled')).id })
+    await call('POST', '/issues', work)
+    const path = `/projects/${project.id}`
+    const completed = await call('PATCH', path, { phase: 'completed' })
+    expect(completed.body).toMatchObject({
+      phase: 'completed', outcome: 'First deploy', targetDate: '2028-02-29',
+      issueCount: 5, openIssueCount: 3, progress: { total: 2, completed: 1, points: { total: 6, completed: 3 } },
+    })
+    expect((await call('GET', `/issues/${task.id}`)).body.statusId).toBe(task.statusId)
+    expect((await call('PATCH', path, { phase: null, targetDate: null, outcome: '' })).body).toMatchObject({ phase: null, targetDate: null, outcome: '' })
+    for (const invalid of [{ targetDate: '2027-02-29' }, { targetDate: '0000-02-01' }, { outcome: 'あ'.repeat(342) }, { phase: 'archived' }]) {
+      expect((await call('PATCH', path, invalid)).status).toBe(400)
+    }
+  })
+
   test('issues: unknown or archived project is 400, changes record a `project` activity, an unchanged archived project stays', async () => {
     const dashboard = await projectNamed('Dashboard')
     const api = await projectNamed('Platform API')
@@ -497,6 +520,52 @@ describe('tracker mock: projects', () => {
     await call('POST', '/__mock/reset', { projects: 'none' })
     expect(await projects('?includeArchived=true')).toEqual([])
     expect((await list()).items.every((issue) => issue.projectId === null)).toBe(true)
+  })
+})
+
+describe('team responsibility', () => {
+  test('membership is self-service and assignments persist through a departure and archive', async () => {
+    const { body: team } = await call('POST', '/teams', { name: 'Delivery' })
+    expect(team).toMatchObject({ creatorSub: 'dev-alex', joined: true, memberCount: 1 })
+    const path = `/teams/${team.id}`
+    await as('dev-sam', 'Viewer')
+    expect((await call('GET', '/teams')).body.items[0].joined).toBe(false)
+    expect((await call('PUT', `${path}/membership`, { joined: true, sub: 'dev-jordan' })).status).toBe(400)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect((await call('PUT', `${path}/membership`, { joined: true })).body).toMatchObject({ joined: true, memberCount: 2 })
+    }
+    expect((await call('PATCH', path, { archived: true })).status).toBe(403)
+    const { body: issue } = await call('POST', '/issues', { title: 'Deploy', type: 'task', teamId: team.id })
+    expect(issue).toMatchObject({ teamId: team.id, assignee: null })
+    await as('dev-alex', 'Editor')
+    expect((await call('PATCH', path, { archived: true })).body).toMatchObject({ archived: true, memberCount: 2, openIssueCount: 1 })
+    await as('dev-sam', 'Viewer')
+    expect((await call('PUT', `${path}/membership`, { joined: false })).body).toMatchObject({ joined: false, memberCount: 1 })
+    expect((await call('PUT', `${path}/membership`, { joined: true })).status).toBe(409)
+    expect((await call('PATCH', `/issues/${issue.id}`, { priority: 'high' })).body.teamId).toBe(team.id)
+    expect((await call('POST', '/issues', { title: 'Blocked', type: 'task', teamId: team.id })).status).toBe(400)
+    expect((await call('PATCH', `/issues/${issue.id}`, { teamId: null })).body.teamId).toBeNull()
+    expect((await call('POST', '/teams', { name: 'New' }, { 'X-Mock-Agent': 'astra' })).status).toBe(403)
+  })
+
+  test('filters combine team, project and individual without changing membership; a saved view follows moves', async () => {
+    const team = (await call('POST', '/teams', { name: 'Runtime' })).body
+    const project = await projectNamed('Dashboard')
+    const work = { title: 'Launch', type: 'task', teamId: team.id }
+    const scoped = { ...work, projectId: project.id }
+    const first = (await call('POST', '/issues', scoped)).body
+    const second = (await call('POST', '/issues', { ...scoped, assigneeSub: 'dev-sam' })).body
+    await call('POST', '/issues', work)
+    const filter = { team: [team.id], project: [project.id], assignee: ['none'] }
+    const { body: view } = await call('POST', '/views', { name: 'Triage', filter })
+    expect((await list(filterQuery(view.filter))).items.map((issue) => issue.id)).toEqual([first.id])
+    const updated = await call('PATCH', `/issues/${second.id}`, { teamId: null })
+    expect(updated.body).toMatchObject({ projectId: project.id, assignee: { sub: 'dev-sam' }, teamId: null })
+    expect((await list(filterQuery({ team: ['none'], q: 'Launch' }))).items.map((issue) => issue.id)).toEqual([second.id])
+    const changed = await call('PATCH', `/issues/${first.id}`, { teamId: null })
+    expect(changed.body.projectId).toBe(project.id)
+    expect((await list(filterQuery(view.filter))).items).toEqual([])
+    expect((await call('GET', `/issues/${first.id}/timeline`)).body.items).toContainEqual(expect.objectContaining({ activity: expect.objectContaining({ field: 'team', from: team.id, to: null }) }))
   })
 })
 

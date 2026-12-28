@@ -1094,6 +1094,498 @@
         ]
       }
     },
+    "/teams": {
+      "get": {
+        "operationId": "listTeams",
+        "summary": "listTeams",
+        "description": "Workspace read access. Includes archived teams. Joined refers to the caller.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Team"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createTeam",
+        "summary": "createTeam",
+        "description": "Signed-in people only. The creator joins the new team.",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamCreate"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "First handler response (status/body) is replayed for 24h per actor and key. Retry identical method, URI, content type and body bytes. Different request returns 409."
+          }
+        ]
+      }
+    },
+    "/teams/{id}": {
+      "patch": {
+        "operationId": "patchTeam",
+        "summary": "patchTeam",
+        "description": "Signed-in creator or workspace admin only. Archiving retains members and existing issue assignments.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource ULID."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamPatch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/teams/{id}/members": {
+      "get": {
+        "operationId": "listTeamMembers",
+        "summary": "listTeamMembers",
+        "description": "Workspace read access. Returns the roster, not access grants.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Person"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource ULID."
+          }
+        ]
+      }
+    },
+    "/teams/{id}/membership": {
+      "put": {
+        "operationId": "setMyTeamMembership",
+        "summary": "setMyTeamMembership",
+        "description": "Signed-in people only. Join or leave as yourself. Joining an archived team conflicts.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource ULID."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamMembership"
+              }
+            }
+          }
+        }
+      }
+    },
     "/projects": {
       "get": {
         "operationId": "listProjects",
@@ -1386,7 +1878,7 @@
       "patch": {
         "operationId": "patchProject",
         "summary": "patchProject",
-        "description": "Authorization: any authenticated user; archived requires Admin.",
+        "description": "Authorization: any authenticated user; archived requires Admin. Omitted fields are unchanged. Editing the delivery plan never moves or closes issues.",
         "responses": {
           "200": {
             "description": "Success",
@@ -6770,6 +7262,140 @@
         ],
         "additionalProperties": false
       },
+      "ProjectOutcome": {
+        "type": "string",
+        "description": "Plain UTF-8 text, at most 1024 bytes. An empty string clears the outcome.",
+        "maxLength": 1024
+      },
+      "ProjectTargetDate": {
+        "description": "Calendar date YYYY-MM-DD (years 0001–9999), or null to clear.",
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "not": {
+              "pattern": "^0000-"
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "ProjectPhase": {
+        "description": "Chosen independently of archiving and issue status. Null clears the phase.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "planned",
+              "active",
+              "completed"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "Team": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "description": "At most 4096 bytes of valid UTF-8",
+            "maxLength": 4096
+          },
+          "creatorSub": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "joined": {
+            "type": "boolean"
+          },
+          "memberCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "openIssueCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "creatorSub",
+          "archived",
+          "joined",
+          "memberCount",
+          "openIssueCount"
+        ],
+        "additionalProperties": false
+      },
+      "TeamCreate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "description": "At most 4096 bytes of valid UTF-8",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "TeamPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "description": "At most 4096 bytes of valid UTF-8",
+            "maxLength": 4096
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TeamMembership": {
+        "type": "object",
+        "properties": {
+          "joined": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "joined"
+        ],
+        "additionalProperties": false
+      },
       "Project": {
         "type": "object",
         "properties": {
@@ -6786,6 +7412,19 @@
             "type": "string",
             "description": "At most 4096 bytes of valid UTF-8",
             "maxLength": 4096
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ProjectOutcome"
+          },
+          "targetDate": {
+            "$ref": "#/components/schemas/ProjectTargetDate"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/ProjectPhase"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/Progress",
+            "description": "Non-deleted, non-canceled work items assigned directly to this project, regardless of parent. Excludes epics and stories."
           },
           "color": {
             "$ref": "#/components/schemas/Color"
@@ -6816,6 +7455,10 @@
           "id",
           "name",
           "description",
+          "outcome",
+          "targetDate",
+          "phase",
+          "progress",
           "color",
           "archived",
           "issueCount",
@@ -6837,6 +7480,18 @@
             "type": "string",
             "description": "At most 4096 bytes of valid UTF-8",
             "maxLength": 4096
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ProjectOutcome",
+            "default": ""
+          },
+          "targetDate": {
+            "$ref": "#/components/schemas/ProjectTargetDate",
+            "default": null
+          },
+          "phase": {
+            "$ref": "#/components/schemas/ProjectPhase",
+            "default": null
           },
           "color": {
             "$ref": "#/components/schemas/Color",
@@ -6860,6 +7515,15 @@
             "type": "string",
             "description": "At most 4096 bytes of valid UTF-8",
             "maxLength": 4096
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ProjectOutcome"
+          },
+          "targetDate": {
+            "$ref": "#/components/schemas/ProjectTargetDate"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/ProjectPhase"
           },
           "color": {
             "$ref": "#/components/schemas/Color"
@@ -7267,6 +7931,17 @@
           "openRequestCount": {
             "type": "integer",
             "minimum": 0
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7296,7 +7971,8 @@
           "sprint",
           "delegator",
           "activeRun",
-          "openRequestCount"
+          "openRequestCount",
+          "teamId"
         ],
         "additionalProperties": false
       },
@@ -7514,6 +8190,17 @@
           "openRequestCount": {
             "type": "integer",
             "minimum": 0
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7547,7 +8234,8 @@
           "sprint",
           "delegator",
           "activeRun",
-          "openRequestCount"
+          "openRequestCount",
+          "teamId"
         ],
         "additionalProperties": false
       },
@@ -7690,7 +8378,8 @@
               "deleted",
               "estimate",
               "sprint",
-              "delegator"
+              "delegator",
+              "team"
             ]
           },
           "from": {},
@@ -7954,6 +8643,20 @@
               ]
             },
             "description": "Open requests; mine means open requests raised by the caller. Values within a filter are ORed."
+          },
+          "team": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                {
+                  "const": "none"
+                }
+              ]
+            }
           }
         },
         "required": [],
@@ -8172,6 +8875,17 @@
                 "type": "null"
               }
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8301,6 +9015,17 @@
           "expectedUpdatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [],

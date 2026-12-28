@@ -177,6 +177,7 @@ describe('agent rules', () => {
       openRequestCount: 0,
       labelIds: [],
       projectId: null,
+      teamId: null,
       parent: null,
       epic: null,
       story: null,

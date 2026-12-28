@@ -4,7 +4,7 @@
 // everyone else sees them read-only with a note on who can change them.
 // Projects are open to everyone (add, rename, describe, recolor); archiving
 // and deleting stay with Admins.
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDown, ArrowRight, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import { useLabelMutations, useProjectMutations, useStatusMutations, useUpdateWorkspace } from '../../api/queries'
 import type { Label, LabelColor, Project, SprintLength, Status, StatusCategory } from '../../api/tracker'
@@ -406,6 +406,15 @@ function ProjectRow({ project, onUpdate, onDelete }: { project: Project; onUpdat
         <ProjectSwatch color={project.color} className="size-3" />
         <InlineName value={project.name} label={t('tracker.settings.projectName')} maxLength={PROJECT_NAME_MAX} onSave={(name) => onUpdate({ name })} />
         <span className="text-xs text-stone-500 tabular-nums">{t('tracker.settings.projectCounts', { open: project.openIssueCount, total: project.issueCount })}</span>
+        {/* Outcome, phase and target date are edited on the project's own page. */}
+        <HrefLink
+          href={paths.project(project.id)}
+          aria-label={t('tracker.project.details', { name: project.name })}
+          title={t('tracker.project.details', { name: project.name })}
+          className="flex size-8 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-900 [&_svg]:size-3.5"
+        >
+          <ArrowRight aria-hidden />
+        </HrefLink>
         {me.isAdmin ? (
           <span className="flex items-center">
             <Button

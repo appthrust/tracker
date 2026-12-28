@@ -1,16 +1,19 @@
 // Project choice everywhere an issue gets one (new issue, bug report, detail
-// sidebar, row chips) and the list/board scope switcher. Both are searchable
+// sidebar, row chips), the list/board scope switcher, and the create/edit
+// form the project pages share. The first two are searchable
 // pickers over the active projects with "No project" and an inline
 // "Create project…": with words typed in the search it creates that project
 // at once, with an empty search it opens the create dialog. A new project is
 // picked (or scoped to) as soon as it exists.
 import { ChevronsUpDown, CircleDashed, Layers, Plus } from 'lucide-react'
-import { useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode, type Ref } from 'react'
+import { useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode, type Ref } from 'react'
 import { useProjectMutations } from '../../api/queries'
-import type { LabelColor, Project } from '../../api/tracker'
+import type { LabelColor, Project, ProjectPhase } from '../../api/tracker'
+import type { MessageId } from '../../copy'
 import { useText, type Translate } from '../../i18n'
 import { PROJECT_DESCRIPTION_MAX_BYTES, PROJECT_NAME_MAX } from '../../model/issues'
-import { ActionError, Button, cn, Dialog, errorDetail, errorMessageId, Field, Picker, showToast, TextArea, TextInput, type PickerOption } from '../../ui'
+import { ActionError, Button, cn, Dialog, errorDetail, errorMessageId, Field, Picker, SelectInput, showToast, TextArea, TextInput, type PickerOption } from '../../ui'
+import { PROJECT_OUTCOME_MAX_BYTES, PROJECT_PHASES, projectChanges, type ProjectSummary } from '../projects/project-rules'
 import { useReference } from './use-reference'
 import { COLOR_DOT, ColorSelect, LABEL_COLORS } from './visuals'
 
@@ -18,6 +21,14 @@ import { COLOR_DOT, ColorSelect, LABEL_COLORS } from './visuals'
 export const NO_PROJECT = 'none'
 const ALL_PROJECTS = '__all'
 const CREATE_PROJECT = '__create'
+
+/** Phase names; `none` is a project nobody has set a phase on. */
+export const PHASE_TEXT: Record<ProjectPhase | 'none', MessageId> = {
+  planned: 'tracker.sprint.state.planned',
+  active: 'tracker.project.phaseActive',
+  completed: 'tracker.category.completed',
+  none: 'tracker.project.phaseNone',
+}
 
 /** The first palette color no active project uses yet (gray when all are taken), so new projects tell apart. */
 export function nextProjectColor(projects: readonly Project[]): LabelColor {
@@ -221,30 +232,58 @@ export function ProjectScopeSwitcher({ value, many, onChange }: { value: string 
   )
 }
 
-/** Name, color and optional description; the new project goes to `onCreated` (which picks or scopes to it). */
+/** Only the name is required; the new project goes to `onCreated` (which picks, scopes to or opens it). */
 export function CreateProjectDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated?: (project: Project) => void }) {
-  return open ? <CreateProjectForm onOpenChange={onOpenChange} onCreated={onCreated} /> : null
+  return open ? <ProjectForm onOpenChange={onOpenChange} onCreated={onCreated} /> : null
 }
 
-function CreateProjectForm({ onOpenChange, onCreated }: { onOpenChange: (open: boolean) => void; onCreated?: (project: Project) => void }) {
+/** The same form over an existing project; saving sends only the changed fields. */
+export function EditProjectDialog({ project, open, onOpenChange }: { project: ProjectSummary; open: boolean; onOpenChange: (open: boolean) => void }) {
+  return open ? <ProjectForm project={project} onOpenChange={onOpenChange} /> : null
+}
+
+function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSummary; onOpenChange: (open: boolean) => void; onCreated?: (project: Project) => void }) {
   const { t } = useText()
   const { projects } = useReference()
-  const { create } = useProjectMutations()
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [color, setColor] = useState<LabelColor>(() => nextProjectColor(projects))
+  const { create, update } = useProjectMutations()
+  const mutation = project ? update : create
+  // Changes are measured against the project as the form opened: a refetch meanwhile must not turn untouched fields into edits.
+  const [original] = useState(project)
+  const [name, setName] = useState(original?.name ?? '')
+  const [outcome, setOutcome] = useState(original?.outcome ?? '')
+  const [phase, setPhase] = useState<ProjectPhase | ''>(original?.phase ?? '')
+  const [targetDate, setTargetDate] = useState(original?.targetDate ?? '')
+  const [targetDateInvalid, setTargetDateInvalid] = useState(false)
+  const [description, setDescription] = useState(original?.description ?? '')
+  const [color, setColor] = useState<LabelColor>(() => original?.color ?? nextProjectColor(projects))
   const [submitted, setSubmitted] = useState(false)
+  const targetDateInput = useRef<HTMLInputElement>(null)
+  const id = project ? 'edit-project' : 'new-project'
   const trimmed = name.trim()
   const nameError = !trimmed ? t('tracker.form.required') : Array.from(trimmed).length > PROJECT_NAME_MAX ? t('tracker.form.tooLong', { max: PROJECT_NAME_MAX }) : undefined
-  const descriptionError = new TextEncoder().encode(description).length > PROJECT_DESCRIPTION_MAX_BYTES ? t('tracker.form.tooLong', { max: PROJECT_DESCRIPTION_MAX_BYTES }) : undefined
+  const sizeError = (text: string, max: number) => {
+    const size = new TextEncoder().encode(text.trim()).length
+    return size > max ? t('tracker.project.tooLong', { size, max }) : undefined
+  }
+  const outcomeError = sizeError(outcome, PROJECT_OUTCOME_MAX_BYTES)
+  const descriptionError = sizeError(description, PROJECT_DESCRIPTION_MAX_BYTES)
   const submit = (event: FormEvent) => {
     event.preventDefault()
     // The dialog can sit inside another form (the new-issue dialog); its submit must stay here.
     event.stopPropagation()
     setSubmitted(true)
-    if (nameError || descriptionError || create.isPending) return
+    // A half-typed date reads as an empty value; saving it would silently clear the date.
+    const dateInvalid = Boolean(targetDateInput.current?.validity.badInput) || (targetDate !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(targetDate))
+    setTargetDateInvalid(dateInvalid)
+    if (nameError || outcomeError || descriptionError || dateInvalid || mutation.isPending) return
+    if (original) {
+      const input = projectChanges(original, { name, outcome, description, color, targetDate, phase })
+      if (Object.keys(input).length === 0) return onOpenChange(false)
+      update.mutate({ id: original.id, input }, { onSuccess: () => onOpenChange(false) })
+      return
+    }
     create.mutate(
-      { name: trimmed, color, description: description.trim() || undefined },
+      { name: trimmed, color, description: description.trim() || undefined, outcome: outcome.trim() || undefined, targetDate: targetDate || undefined, phase: phase || undefined },
       {
         onSuccess: (project) => {
           onOpenChange(false)
@@ -257,15 +296,55 @@ function CreateProjectForm({ onOpenChange, onCreated }: { onOpenChange: (open: b
     <Dialog
       open
       onOpenChange={(next) => {
-        if (!create.isPending) onOpenChange(next)
+        if (!mutation.isPending) onOpenChange(next)
       }}
-      title={t('tracker.project.createTitle')}
-      description={t('tracker.project.createLead')}
+      title={project ? t('tracker.project.editTitle') : t('tracker.project.createTitle')}
+      description={project ? undefined : t('tracker.project.createLead')}
     >
       {/* Portaled, but React events still bubble to an enclosing form (new issue): its ⌘↵ must not fire from here. */}
       <form noValidate onSubmit={submit} onKeyDown={(event) => event.stopPropagation()} className="space-y-4">
-        <Field id="new-project-name" label={t('tracker.view.name')} required error={submitted ? nameError : undefined}>
-          <TextInput id="new-project-name" autoFocus value={name} invalid={submitted && Boolean(nameError)} onChange={(event) => setName(event.target.value)} maxLength={PROJECT_NAME_MAX * 2} />
+        <Field id={`${id}-name`} label={t('tracker.view.name')} required error={submitted ? nameError : undefined}>
+          <TextInput id={`${id}-name`} autoFocus value={name} invalid={submitted && Boolean(nameError)} onChange={(event) => setName(event.target.value)} maxLength={PROJECT_NAME_MAX * 2} />
+        </Field>
+        <Field id={`${id}-outcome`} label={t('tracker.project.outcome')} hint={t('tracker.project.outcomeHint')} error={outcomeError}>
+          <TextArea
+            id={`${id}-outcome`}
+            rows={2}
+            value={outcome}
+            placeholder={t('tracker.project.outcomePlaceholder')}
+            invalid={Boolean(outcomeError)}
+            onChange={(event) => setOutcome(event.target.value)}
+          />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field id={`${id}-phase`} label={t('tracker.project.phase')} hint={t('tracker.project.phaseHint')}>
+            <SelectInput id={`${id}-phase`} value={phase} onChange={(event) => setPhase(event.target.value as ProjectPhase | '')}>
+              <option value="">{t(PHASE_TEXT.none)}</option>
+              {PROJECT_PHASES.map((value) => (
+                <option key={value} value={value}>
+                  {t(PHASE_TEXT[value])}
+                </option>
+              ))}
+            </SelectInput>
+          </Field>
+          <Field id={`${id}-target-date`} label={t('tracker.project.targetDate')} hint={t('tracker.project.targetDateHint')} error={targetDateInvalid ? t('tracker.project.targetDateInvalid') : undefined}>
+            <TextInput
+              ref={targetDateInput}
+              id={`${id}-target-date`}
+              type="date"
+              min="0001-01-01"
+              max="9999-12-31"
+              value={targetDate}
+              invalid={targetDateInvalid}
+              onChange={(event) => {
+                setTargetDate(event.target.value)
+                setTargetDateInvalid(false)
+              }}
+            />
+          </Field>
+        </div>
+        <Field id={`${id}-description`} label={t('tracker.issue.description')} error={descriptionError}>
+          <TextArea id={`${id}-description`} rows={3} value={description} invalid={Boolean(descriptionError)} onChange={(event) => setDescription(event.target.value)} />
         </Field>
         <div>
           <p className="text-sm font-medium text-stone-800">{t('tracker.settings.newColor')}</p>
@@ -273,16 +352,13 @@ function CreateProjectForm({ onOpenChange, onCreated }: { onOpenChange: (open: b
             <ColorSelect value={color} onChange={setColor} label={t('tracker.settings.newColor')} />
           </div>
         </div>
-        <Field id="new-project-description" label={t('tracker.project.descriptionLabel')} error={descriptionError}>
-          <TextArea id="new-project-description" rows={3} value={description} invalid={Boolean(descriptionError)} onChange={(event) => setDescription(event.target.value)} />
-        </Field>
-        {create.error ? <ActionError error={create.error} /> : null}
+        {mutation.error ? <ActionError error={mutation.error} /> : null}
         <div className="flex justify-end gap-2">
-          <Button onClick={() => onOpenChange(false)} disabled={create.isPending}>
+          <Button onClick={() => onOpenChange(false)} disabled={mutation.isPending}>
             {t('tracker.common.cancel')}
           </Button>
-          <Button type="submit" tone="primary" loading={create.isPending}>
-            {t('tracker.project.createSubmit')}
+          <Button type="submit" tone="primary" loading={mutation.isPending}>
+            {project ? t('tracker.common.save') : t('tracker.project.createSubmit')}
           </Button>
         </div>
       </form>

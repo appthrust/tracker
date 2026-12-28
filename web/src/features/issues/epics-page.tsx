@@ -12,6 +12,7 @@ import type { Filter } from '../../api/tracker'
 import { useText } from '../../i18n'
 import { paths } from '../../routes/paths'
 import { ActionError, Button, EmptyState, Loading, LoadFailed, useDocumentTitle } from '../../ui'
+import { ProjectTabs } from '../projects/project-tabs'
 import { setUi } from '../ui-state'
 import { EpicTree, type EpicTreeContext } from './epic-tree'
 import { NO_PROJECT, ProjectScopeSwitcher } from './projects'
@@ -61,6 +62,7 @@ export function EpicsPage({ project }: { project?: string }) {
           </Button>
         </div>
       </header>
+      {scopeProject ? <ProjectTabs projectId={scopeProject.id} current="epics" /> : null}
       <div className="min-h-0 flex-1 overflow-y-auto" aria-busy={query.isFetching || undefined}>
         {/* Keyed by scope: the done and canceled areas start closed in each. */}
         <div key={scope ?? 'all'} className="mx-auto max-w-5xl space-y-3 px-3 py-4 sm:px-6 sm:py-6">

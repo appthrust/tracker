@@ -1,7 +1,11 @@
 // Package domain defines Tracker's pure values and invariants. It performs no I/O.
 package domain
 
-import "time"
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
 
 type Person struct {
 	Sub        string         `json:"sub"`
@@ -42,10 +46,24 @@ type Label struct {
 	Name  string `json:"name"`
 	Color string `json:"color"`
 }
+type Team struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Description    string `json:"description"`
+	CreatorSub     string `json:"creatorSub"`
+	Archived       bool   `json:"archived"`
+	Joined         bool   `json:"joined"`
+	MemberCount    int    `json:"memberCount"`
+	OpenIssueCount int    `json:"openIssueCount"`
+}
 type Project struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
 	Description    string    `json:"description"`
+	Outcome        string    `json:"outcome"`
+	TargetDate     *string   `json:"targetDate"`
+	Phase          *string   `json:"phase"`
+	Progress       Progress  `json:"progress"`
 	Color          string    `json:"color"`
 	Archived       bool      `json:"archived"`
 	IssueCount     int       `json:"issueCount"`
@@ -91,6 +109,7 @@ type IssueSummary struct {
 	OpenRequestCount int        `json:"openRequestCount"`
 	LabelIDs         []string   `json:"labelIds"`
 	ProjectID        *string    `json:"projectId"`
+	TeamID           *string    `json:"teamId"`
 	Estimate         *string    `json:"estimate"`
 	Sprint           *SprintRef `json:"sprint"`
 	Parent           *IssueRef  `json:"parent"`
@@ -154,6 +173,17 @@ type TimelineItem struct {
 	Run      *Run      `json:"run,omitempty"`
 	Request  *Request  `json:"request,omitempty"`
 }
+
+// TeamIDs accepts IDs or "none". Null must not broaden a saved queue to all teams.
+type TeamIDs []string
+
+func (f *TeamIDs) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return errors.New("Team filter must be an array")
+	}
+	return json.Unmarshal(data, (*[]string)(f))
+}
+
 type Filter struct {
 	Status       []string `json:"status,omitempty"`
 	Category     []string `json:"category,omitempty"`
@@ -165,6 +195,7 @@ type Filter struct {
 	Request      []string `json:"request,omitempty"`
 	Label        []string `json:"label,omitempty"`
 	Project      []string `json:"project,omitempty"`
+	Team         TeamIDs  `json:"team,omitempty"`
 	Sprint       []string `json:"sprint,omitempty"`
 	Epic         []string `json:"epic,omitempty"`
 	Story        []string `json:"story,omitempty"`

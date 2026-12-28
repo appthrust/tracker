@@ -13,25 +13,42 @@ import (
 type ProjectCreate struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
+	Outcome     string  `json:"outcome"`
+	TargetDate  *string `json:"targetDate"`
+	Phase       *string `json:"phase"`
 	Color       *string `json:"color"`
 }
 
 type ProjectPatch struct {
-	Name        *string `json:"name"`
-	Description *string `json:"description"`
-	Color       *string `json:"color"`
-	Archived    *bool   `json:"archived"`
+	Name        *string       `json:"name"`
+	Description *string       `json:"description"`
+	Outcome     *string       `json:"outcome"`
+	TargetDate  Field[string] `json:"targetDate"`
+	Phase       Field[string] `json:"phase"`
+	Color       *string       `json:"color"`
+	Archived    *bool         `json:"archived"`
 }
 
-const projectSelect = `SELECT p.id,p.name,p.description,p.color,p.archived_at IS NOT NULL,
-	count(i.id),count(i.id) FILTER (WHERE s.category NOT IN ('completed','canceled')),p.created_at,p.updated_at
+// Only progress excludes containers. Membership comes from the issue itself,
+// never from a parent or the parent's other descendants.
+const projectWorkSQL = `d.type NOT IN ('epic','story') AND s.category<>'canceled'`
+const projectDoneSQL = `d.type NOT IN ('epic','story') AND s.category='completed'`
+const projectSelect = `SELECT p.id,p.name,p.description,p.outcome,to_char(p.target_date,'YYYY-MM-DD'),p.phase,
+	p.color,p.archived_at IS NOT NULL,count(d.id),count(d.id) FILTER (WHERE s.category NOT IN ('completed','canceled')),
+	count(*) FILTER (WHERE ` + projectWorkSQL + `),count(*) FILTER (WHERE ` + projectDoneSQL + `),
+	coalesce(sum(` + pointsSQL + `) FILTER (WHERE ` + projectWorkSQL + `),0),
+	coalesce(sum(` + pointsSQL + `) FILTER (WHERE ` + projectDoneSQL + `),0),
+	p.created_at,p.updated_at
 	FROM tracker_project p
-	LEFT JOIN tracker_issue i ON i.project_id=p.id AND i.workspace_id=p.workspace_id AND i.deleted_at IS NULL
-	LEFT JOIN tracker_status s ON s.id=i.status_id `
+	LEFT JOIN tracker_issue d ON d.project_id=p.id AND d.workspace_id=p.workspace_id AND d.deleted_at IS NULL
+	LEFT JOIN tracker_status s ON s.id=d.status_id `
 
 func scanProject(row scanner) (domain.Project, error) {
 	var item domain.Project
-	err := row.Scan(&item.ID, &item.Name, &item.Description, &item.Color, &item.Archived, &item.IssueCount, &item.OpenIssueCount, &item.CreatedAt, &item.UpdatedAt)
+	err := row.Scan(&item.ID, &item.Name, &item.Description, &item.Outcome, &item.TargetDate, &item.Phase,
+		&item.Color, &item.Archived, &item.IssueCount, &item.OpenIssueCount,
+		&item.Progress.Total, &item.Progress.Completed, &item.Progress.Points.Total, &item.Progress.Points.Completed,
+		&item.CreatedAt, &item.UpdatedAt)
 	item.CreatedAt = item.CreatedAt.UTC()
 	item.UpdatedAt = item.UpdatedAt.UTC()
 	return item, err
@@ -59,7 +76,10 @@ func (t *Tx) Project(id string) (domain.Project, error) {
 }
 
 func (t *Tx) CreateProject(input ProjectCreate, actor domain.Actor) (domain.Project, error) {
-	item := domain.Project{ID: ulid.Make().String(), Name: strings.TrimSpace(input.Name), Description: input.Description, Color: "gray"}
+	item := domain.Project{
+		ID: ulid.Make().String(), Name: strings.TrimSpace(input.Name), Description: input.Description, Color: "gray",
+		Outcome: input.Outcome, TargetDate: input.TargetDate, Phase: input.Phase,
+	}
 	if !domain.Can(actor, domain.CreateProject, domain.Target{}) {
 		return item, httpx.Forbidden()
 	}
@@ -69,7 +89,9 @@ func (t *Tx) CreateProject(input ProjectCreate, actor domain.Actor) (domain.Proj
 	if err := domain.ValidateProject(item); err != nil {
 		return item, invalid(err.Error())
 	}
-	if err := t.Exec(`INSERT INTO tracker_project (id,workspace_id,name,description,color) VALUES ($1,$2,$3,$4,$5)`, item.ID, t.WorkspaceID, item.Name, item.Description, item.Color); err != nil {
+	if err := t.Exec(`INSERT INTO tracker_project (id,workspace_id,name,description,color,outcome,target_date,phase)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		item.ID, t.WorkspaceID, item.Name, item.Description, item.Color, item.Outcome, item.TargetDate, item.Phase); err != nil {
 		return item, err
 	}
 	return t.Project(item.ID)
@@ -89,6 +111,15 @@ func (t *Tx) PatchProject(id string, input ProjectPatch, actor domain.Actor) (do
 	if input.Description != nil {
 		item.Description = *input.Description
 	}
+	if input.Outcome != nil {
+		item.Outcome = *input.Outcome
+	}
+	if input.TargetDate.Present {
+		item.TargetDate = input.TargetDate.Value
+	}
+	if input.Phase.Present {
+		item.Phase = input.Phase.Value
+	}
 	if input.Color != nil {
 		item.Color = *input.Color
 	}
@@ -98,7 +129,10 @@ func (t *Tx) PatchProject(id string, input ProjectPatch, actor domain.Actor) (do
 	if err := domain.ValidateProject(item); err != nil {
 		return item, invalid(err.Error())
 	}
-	if err := t.Exec(`UPDATE tracker_project SET name=$3,description=$4,color=$5,archived_at=CASE WHEN $6 THEN coalesce(archived_at,now()) ELSE NULL END,updated_at=now() WHERE workspace_id=$1 AND id=$2`, t.WorkspaceID, id, item.Name, item.Description, item.Color, item.Archived); err != nil {
+	if err := t.Exec(`UPDATE tracker_project SET name=$3,description=$4,color=$5,
+		archived_at=CASE WHEN $6 THEN coalesce(archived_at,now()) ELSE NULL END,
+		outcome=$7,target_date=$8,phase=$9,updated_at=now() WHERE workspace_id=$1 AND id=$2`,
+		t.WorkspaceID, id, item.Name, item.Description, item.Color, item.Archived, item.Outcome, item.TargetDate, item.Phase); err != nil {
 		return item, err
 	}
 	return t.Project(id)

@@ -21,6 +21,7 @@ import { cn, formatDate, HrefLink } from '../../ui'
 import { OpenRequestMarker, RunLine } from '../agents/run-status'
 import { EstimateBadge } from '../sprints/sprint-ui'
 import { SprintHeading, useSprintMove } from '../sprints/sprint-sections'
+import { TeamLink } from '../teams/team-picker'
 import { setUi, uiStore, useUi } from '../ui-state'
 import { GroupHeading } from './hierarchy'
 import { PageControls, useIssuePages, type PagedSection } from './issue-pages'
@@ -36,7 +37,7 @@ export const DRAG_TYPE = 'application/x-tracker-issue'
 export const isPlainClick = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 
 /** A sprint member story can disclose its work within the selected projects. */
-export type RowOptions = { showProject: boolean; showSprint: boolean; sprintScreen: boolean; project?: string[] }
+export type RowOptions = { showProject: boolean; showSprint: boolean; sprintScreen: boolean; project?: string[]; team?: string[] }
 
 /** What a grouped list or board needs from its page: the grouping, which sections are closed, and the open/new actions. */
 export type GroupedProps = {
@@ -220,6 +221,7 @@ function IssueRow({ issue, onOpen, rows, draggable = false }: { issue: IssueSumm
         <span className="hidden min-w-0 items-center gap-2 md:flex">
           {issue.progress ? <ProgressBar progress={issue.progress} /> : null}
           {rows.showProject && issue.projectId ? <IssueProjectPicker issue={issue} /> : null}
+          {issue.teamId && rows.team?.length !== 1 ? <TeamLink id={issue.teamId} /> : null}
           {rows.showSprint ? <SprintPicker issue={issue} /> : null}
           <LabelsPicker issue={issue} />
           {issue.commentCount > 0 ? (
@@ -243,7 +245,7 @@ function IssueRow({ issue, onOpen, rows, draggable = false }: { issue: IssueSumm
         </time>
         <AssigneePicker issue={issue} />
       </div>
-      {expanded && rows.sprintScreen && issue.type === 'story' ? <NestedWork story={issue} project={rows.project} onOpen={onOpen} /> : null}
+      {expanded && rows.sprintScreen && issue.type === 'story' ? <NestedWork story={issue} project={rows.project} team={rows.team} onOpen={onOpen} /> : null}
     </>
   )
 }
@@ -267,10 +269,10 @@ export function WorkToggle({ story, expanded, onToggle }: { story: IssueSummary;
 }
 
 /** A member story's work is in the sprint through the story, not through its own sprint facet. */
-export function NestedWork({ story, project, onOpen, compact = false }: { story: IssueSummary; project?: string[]; onOpen: (issue: { identifier: string }) => void; compact?: boolean }) {
+export function NestedWork({ story, project, team, onOpen, compact = false }: { story: IssueSummary; project?: string[]; team?: string[]; onOpen: OpenIssue; compact?: boolean }) {
   const { t } = useText()
   const { statusById } = useReference()
-  const page = useIssuePages({ story: [story.id], project }, 'number')
+  const page = useIssuePages({ story: [story.id], project, team }, 'number')
   return (
     <div id={`work-${story.id}`} className={cn(compact ? 'mt-2 border-t border-stone-100 pt-1.5' : 'border-b border-stone-100 bg-stone-50/40 py-1')}>
       {!page.isPending && !page.error && !page.items.length ? <p className={cn('text-xs text-stone-500', !compact && 'pl-14')}>{t('tracker.list.noNestedWork')}</p> : null}

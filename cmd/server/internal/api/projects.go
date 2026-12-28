@@ -27,7 +27,7 @@ func (a *API) projectGet(s *request) (any, int, error) {
 
 func (a *API) projectCreate(s *request) (any, int, error) {
 	var input store.ProjectCreate
-	if err := decode(s, &input); err != nil {
+	if err := decode(s, &input, "targetDate", "phase"); err != nil {
 		return nil, 0, err
 	}
 	item, err := s.tx.CreateProject(input, s.actor)
@@ -36,7 +36,7 @@ func (a *API) projectCreate(s *request) (any, int, error) {
 
 func (a *API) projectPatch(s *request) (any, int, error) {
 	var input store.ProjectPatch
-	if err := decode(s, &input); err != nil {
+	if err := decode(s, &input, "targetDate", "phase"); err != nil {
 		return nil, 0, err
 	}
 	item, err := s.tx.PatchProject(s.r.PathValue("id"), input, s.actor)

@@ -57,8 +57,8 @@ export type IssueChange = {
 function member(filter: Filter, issue: IssueSummary, me: string | undefined, unknownStatus?: boolean) {
   // Prune by the scopes known from a summary and the event's IssueRef.
   // Assignment, search and other mutable facets may admit unseen rows.
-  const { project, epic, story, sprint, type, parent, reporter, status } = filter
-  return matchesFilter(issue, { project, epic, story, sprint, type, parent, reporter: me ? reporter : undefined, status: unknownStatus ? undefined : status }, {
+  const { project, team, epic, story, sprint, type, parent, reporter, status } = filter
+  return matchesFilter(issue, { project, team, epic, story, sprint, type, parent, reporter: me ? reporter : undefined, status: unknownStatus ? undefined : status }, {
     me: me ?? '', statuses: [], activeSprintId: issue.sprint?.state === 'active' ? issue.sprint.id : null,
   })
 }
@@ -76,9 +76,9 @@ function affected(query: Query, changes: IssueChange[], me: string | undefined) 
   if (query.state.data === undefined && query.state.fetchStatus === 'fetching') return true
   const [, kind, key, scope] = query.queryKey
   const groups = kind === 'issue-groups'
-  // Search and bounded previews can gain an unseen row and have no group scope.
-  if (!groups && typeof key === 'string' && key !== 'all') return true
-  const filter = (groups || key === 'all' ? scope : key) as Filter
+  // Previews use the same scoped filters as the lists they link to.
+  if (!groups && typeof key === 'string' && key !== 'all' && key !== 'preview') return true
+  const filter = (groups || key === 'all' || key === 'preview' ? scope : key) as Filter
   return changes.some(({ id, before, after, unknownStatus }) => {
     if ((after && member(filter, after, me, unknownStatus)) || (before && before !== after && member(filter, before, me))) return true
     // Header progress is global, and a header outside the project can be
@@ -124,7 +124,7 @@ const CHANGE_LIMIT = 8
 function changesScope(event: TrackerEvent) {
   if (event.type !== 'issue.updated') return false
   const fields = (event.data as { fields?: unknown } | null)?.fields
-  return !Array.isArray(fields) || fields.some((field) => ['type', 'parent', 'project', 'sprint'].includes(field))
+  return !Array.isArray(fields) || fields.some((field) => ['type', 'parent', 'project', 'team', 'sprint'].includes(field))
 }
 
 async function readChange(client: QueryClient, id: string, events: TrackerEvent[]): Promise<IssueChange> {

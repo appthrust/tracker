@@ -13,6 +13,7 @@ import { infiniteQueryOptions, QueryClient, queryOptions, useMutation, useQuery,
 import { useEffect, useRef } from 'react'
 import { compactFilter, levelOf } from '../model/issues'
 import { sprintRef } from '../model/sprints'
+import { teamsQuery } from './teams'
 import {
   cachedIssue,
   collectionRefresh,
@@ -228,6 +229,7 @@ export function applyIssuePatch<T extends IssueSummary>(issue: T, input: UpdateI
   if (input.dueOn !== undefined) next.dueOn = input.dueOn
   if (input.report !== undefined) next.report = input.report
   if (input.projectId !== undefined) next.projectId = input.projectId
+  if (input.teamId !== undefined) next.teamId = input.teamId
   if (input.estimate !== undefined) next.estimate = input.estimate
   if (input.sprintId !== undefined) next.sprint = input.sprintId === null ? null : (sprint ?? issue.sprint)
   if (input.assigneeSub !== undefined && input.assigneeSub !== (issue.assignee?.sub ?? null)) {
@@ -294,8 +296,10 @@ export function useUpdateIssue() {
       void invalidateIssueCollections(client, issue ? [{ id, before: snapshot?.before, after: issue }] : undefined)
       void client.invalidateQueries({ queryKey: ISSUE_KEY })
       void client.invalidateQueries({ queryKey: [...TRACKER_KEY, 'timeline', id] })
-      // Project and status changes move the per-project counts.
-      void client.invalidateQueries({ queryKey: projectsQuery.queryKey })
+      if (input.projectId !== undefined || input.statusId !== undefined || input.type !== undefined || input.estimate !== undefined) {
+        void client.invalidateQueries({ queryKey: projectsQuery.queryKey })
+      }
+      if (input.teamId !== undefined || input.statusId !== undefined) void client.invalidateQueries({ queryKey: teamsQuery.queryKey })
       // Estimates, statuses and membership move sprint tallies and charts.
       void client.invalidateQueries({ queryKey: SPRINTS_KEY })
       // Reassignment cancels runs and withdraws requests; an agent's counts and inboxes move.
@@ -322,6 +326,7 @@ const invalidateIssues = (client: QueryClient, changes?: IssueChange[]) =>
     client.invalidateQueries({ queryKey: ISSUE_KEY }),
     client.invalidateQueries({ queryKey: workspaceQuery.queryKey }),
     client.invalidateQueries({ queryKey: projectsQuery.queryKey }),
+    client.invalidateQueries({ queryKey: teamsQuery.queryKey }),
     client.invalidateQueries({ queryKey: SPRINTS_KEY }),
   ])
 
@@ -476,6 +481,8 @@ const invalidateAgentWork = (client: QueryClient, issue?: IssueRef) =>
     client.invalidateQueries({ queryKey: AGENTS_KEY }),
     client.invalidateQueries({ queryKey: REQUESTS_KEY }),
     client.invalidateQueries({ queryKey: [...TRACKER_KEY, 'run'] }),
+    client.invalidateQueries({ queryKey: teamsQuery.queryKey }),
+    client.invalidateQueries({ queryKey: projectsQuery.queryKey }),
     client.invalidateQueries({ queryKey: SPRINTS_KEY }),
   ])
 

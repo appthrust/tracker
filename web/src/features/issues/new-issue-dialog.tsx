@@ -1,7 +1,8 @@
-// "New issue" (C): project, title, Markdown description, attachments, type
-// (epic, story or a work item), parent (only what the hierarchy allows for
-// that type), status, priority, assignee, estimate, sprint and labels. The
-// project starts as the list/board scope (or the one the opener passes); an
+// "New issue" (C): type (epic, story or a work item, each with a line on what
+// it is for), project, parent (only what the hierarchy allows for that type),
+// title, Markdown description, attachments, status, priority, estimate,
+// responsible team, assignee, sprint and labels. The project starts as the
+// list/board scope and the team as the team scope (or what the opener passes); an
 // epic's "New story" or a group's "+" passes the type and parent, a sprint
 // section's or sprint page's "+" the sprint. An epic takes no estimate or
 // sprint. Choosing "bug" asks for the two required report fields; the full
@@ -21,6 +22,7 @@ import { SIZES } from '../../model/sprints'
 import { paths } from '../../routes/paths'
 import { ActionError, Button, buttonClasses, Dialog, Field, HrefLink, Kbd, Notice, SelectInput, TextArea, TextInput } from '../../ui'
 import { EMPTY_REPORT, ReportFields } from '../report/report-fields'
+import { TeamField } from '../teams/team-picker'
 import { MOD_KEY, setUi, uiStore, useUi, type NewIssueDefaults } from '../ui-state'
 import { ColorDot } from './visuals'
 import { hierarchyProblem, parentLabel, ParentField } from './hierarchy'
@@ -35,10 +37,10 @@ export function NewIssueDialog() {
   return defaults ? <NewIssueForm key={JSON.stringify(defaults)} defaults={defaults} /> : null
 }
 
-function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requestedProject, type: initialType, parent: initialParent, sprintId: initialSprint } }: { defaults: NewIssueDefaults }) {
+function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requestedProject, teamId: requestedTeam, type: initialType, parent: initialParent, sprintId: initialSprint } }: { defaults: NewIssueDefaults }) {
   const { t, locale } = useText()
   const navigate = useNavigate()
-  const { statuses, labels, activeProjects } = useReference()
+  const { statuses, labels, activeProjects, activeTeams } = useReference()
   const create = useCreateIssue()
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -58,6 +60,9 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
     const initial = requestedProject !== undefined ? requestedProject : uiStore.state.scope
     return initial && activeProjects.some((project) => project.id === initial) ? initial : null
   })
+  // Likewise the opener's team, else the team scope. Checked on every render: teams may load after the dialog opens, or be archived meanwhile.
+  const [chosenTeam, setChosenTeam] = useState(() => (requestedTeam !== undefined ? requestedTeam : uiStore.state.teamScope))
+  const teamId = activeTeams.find((team) => team.id === chosenTeam)?.id ?? null
   const [submitted, setSubmitted] = useState(false)
   const people = usePeopleOptions('', true, [])
   const attachments = usePendingAttachments()
@@ -100,6 +105,7 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
           labelIds: labelIds.length > 0 ? labelIds : undefined,
           parentId: parent?.id,
           projectId: projectId ?? undefined,
+          teamId: teamId ?? undefined,
           estimate: type !== 'epic' && estimate ? estimate : undefined,
           sprintId: type !== 'epic' && sprintId ? sprintId : undefined,
           report: type === 'bug' ? toReport(report) : undefined,
@@ -163,6 +169,24 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
         className="space-y-4"
       >
         <div className="grid gap-3 sm:grid-cols-2">
+          <Field id="new-issue-type" label={t('tracker.property.type')} hint={t(`tracker.type.${type}Hint`)} className="sm:col-span-2">
+            <SelectInput
+              id="new-issue-type"
+              value={type}
+              onChange={(event) => {
+                const next = event.target.value as IssueType
+                setType(next)
+                // An epic has no parent; the field shows that instead of the old choice.
+                if (next === 'epic') setParent(null)
+              }}
+            >
+              {ISSUE_TYPES.map((value) => (
+                <option key={value} value={value}>
+                  {t(`tracker.type.${value}`)}
+                </option>
+              ))}
+            </SelectInput>
+          </Field>
           <Field id="new-issue-project" label={t('tracker.project.label')}>
             <ProjectField id="new-issue-project" value={projectId} onChange={setProjectId} />
           </Field>
@@ -198,24 +222,6 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
           <PendingRefusals pending={attachments} className="mt-1.5" />
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field id="new-issue-type" label={t('tracker.property.type')}>
-            <SelectInput
-              id="new-issue-type"
-              value={type}
-              onChange={(event) => {
-                const next = event.target.value as IssueType
-                setType(next)
-                // An epic has no parent; the field shows that instead of the old choice.
-                if (next === 'epic') setParent(null)
-              }}
-            >
-              {ISSUE_TYPES.map((value) => (
-                <option key={value} value={value}>
-                  {t(`tracker.type.${value}`)}
-                </option>
-              ))}
-            </SelectInput>
-          </Field>
           <Field id="new-issue-status" label={t('tracker.property.status')}>
             <SelectInput id="new-issue-status" value={statusId} onChange={(event) => setStatusId(event.target.value)}>
               {statuses.map((status) => (
@@ -233,6 +239,19 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
                 </option>
               ))}
             </SelectInput>
+          </Field>
+          <Field id="new-issue-estimate" label={t('tracker.property.estimate')} hint={type === 'epic' ? t('tracker.estimate.epic') : undefined}>
+            <SelectInput id="new-issue-estimate" value={type === 'epic' ? '' : estimate} disabled={type === 'epic'} onChange={(event) => setEstimate(event.target.value as Size | '')}>
+              <option value="">{t('tracker.estimate.none')}</option>
+              {SIZES.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </SelectInput>
+          </Field>
+          <Field id="new-issue-team" label={t('tracker.team.label')}>
+            <TeamField id="new-issue-team" value={teamId} onChange={setChosenTeam} />
           </Field>
           <Field id="new-issue-assignee" label={t('tracker.property.assignee')} error={assigneeProblem}>
             <SelectInput id="new-issue-assignee" value={assignee} invalid={Boolean(assigneeProblem)} onChange={(event) => setAssignee(event.target.value)}>
@@ -256,16 +275,6 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
               ) : null}
             </SelectInput>
           </Field>
-          <Field id="new-issue-estimate" label={t('tracker.property.estimate')} hint={type === 'epic' ? t('tracker.estimate.epic') : undefined}>
-            <SelectInput id="new-issue-estimate" value={type === 'epic' ? '' : estimate} disabled={type === 'epic'} onChange={(event) => setEstimate(event.target.value as Size | '')}>
-              <option value="">{t('tracker.estimate.none')}</option>
-              {SIZES.map((size) => (
-                <option key={size} value={size}>
-                  {size}
-                </option>
-              ))}
-            </SelectInput>
-          </Field>
           <Field id="new-issue-sprint" label={t('tracker.property.sprint')} error={sprintProblem} hint={type === 'epic' ? t('tracker.sprint.problem.epic') : undefined}>
             <SelectInput id="new-issue-sprint" value={type === 'epic' ? '' : sprintId} disabled={type === 'epic'} invalid={Boolean(sprintProblem)} onChange={(event) => setSprintId(event.target.value)}>
               <option value="">{t('tracker.sprint.backlog')}</option>
@@ -276,7 +285,7 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
               ))}
             </SelectInput>
           </Field>
-          <fieldset className="sm:col-span-2">
+          <fieldset className="sm:col-span-3">
             <legend className="text-sm font-medium text-stone-800">{t('tracker.property.labels')}</legend>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {labels.map((label) => {

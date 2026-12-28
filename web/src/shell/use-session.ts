@@ -6,6 +6,6 @@ import { useReference } from '../features/issues/use-reference'
  * renders, so this never suspends there; the live queries keep the shell current.
  */
 export function useSession() {
-  const { me, workspace, views, activeProjects } = useReference()
-  return { me, workspace, views, activeProjects }
+  const { me, workspace, views, activeProjects, activeTeams } = useReference()
+  return { me, workspace, views, activeProjects, activeTeams }
 }

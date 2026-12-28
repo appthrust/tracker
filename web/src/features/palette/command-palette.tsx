@@ -9,7 +9,7 @@
 // back, Escape closes.
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChevronLeft, Circle, CircleDashed, Columns3, FolderKanban, Hand, House, Inbox, Languages, List, Plus, Ruler, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Zap } from 'lucide-react'
+import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChevronLeft, Circle, CircleDashed, Columns3, FolderKanban, Hand, House, Inbox, Languages, List, Plus, Ruler, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Users, Zap } from 'lucide-react'
 import { Dialog as RDialog } from 'radix-ui'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { epicsQuery, issueSearchQuery, storiesQuery, useProjectMutations, useUpdateIssues } from '../../api/queries'
@@ -27,7 +27,7 @@ import { ColorDot, PriorityIcon, StatusIcon, TypeIcon } from '../issues/visuals'
 import { SprintIcon } from '../sprints/sprint-ui'
 import { commandTargets, setUi, uiStore, useUi } from '../ui-state'
 
-type Page = 'root' | 'status' | 'priority' | 'assignee' | 'labels' | 'project' | 'epic' | 'story' | 'estimate' | 'sprint'
+type Page = 'root' | 'status' | 'priority' | 'assignee' | 'labels' | 'project' | 'team' | 'epic' | 'story' | 'estimate' | 'sprint'
 type Command = { id: string; group: string; label: string; icon?: ReactNode; hint?: string; checked?: boolean; detail?: string; run: () => 'close' | 'stay' }
 
 export function CommandPalette() {
@@ -38,7 +38,7 @@ export function CommandPalette() {
 function Palette() {
   const { t, language } = useText()
   const navigate = useNavigate()
-  const { statuses, labels, views, projects, activeProjects, me } = useReference()
+  const { statuses, labels, views, projects, activeProjects, activeTeams, me } = useReference()
   const createProject = useProjectMutations().create
   const context = useUi((state) => state.context)
   // Snapshot the targets at open: commands keep applying to them while the list re-renders.
@@ -204,6 +204,19 @@ function Palette() {
           ),
         }
       })
+    if (page === 'team') {
+      return [null, ...activeTeams].map((team) => {
+        const teamId = team?.id ?? null
+        return {
+          id: `team-${teamId ?? 'none'}`,
+          group: groupActions,
+          label: team?.name ?? t('tracker.team.none'),
+          icon: team ? <Users /> : <CircleDashed />,
+          checked: current.length > 0 && current.every((issue) => issue.teamId === teamId),
+          run: () => (apply({ teamId }), 'close' as const),
+        }
+      })
+    }
     if (page === 'project') {
       const typed = query.trim()
       const moveTo = (projectId: string | null) => apply({ projectId })
@@ -265,6 +278,7 @@ function Palette() {
         { id: 'act-assignee', group: groupActions, label: t('tracker.property.changeAssignee'), icon: <UserRound />, run: sub('assignee') },
         { id: 'act-labels', group: groupActions, label: t('tracker.property.changeLabels'), icon: <Tag />, run: sub('labels') },
         { id: 'act-project', group: groupActions, label: t('tracker.project.change'), icon: <FolderKanban />, run: sub('project') },
+        { id: 'act-team', group: groupActions, label: t('tracker.nav.changeTeam'), icon: <Users />, run: sub('team') },
         { id: 'act-epic', group: groupActions, label: t('tracker.palette.setEpic'), icon: <Zap />, run: sub('epic') },
         { id: 'act-story', group: groupActions, label: t('tracker.palette.setStory'), icon: <BookMarked />, run: sub('story') },
         { id: 'act-estimate', group: groupActions, label: t('tracker.estimate.change'), icon: <Ruler />, hint: 'E', run: sub('estimate') },
@@ -276,6 +290,9 @@ function Palette() {
     list.push(
       { id: 'nav-new', group: nav, label: t('tracker.nav.newIssue'), icon: <Plus />, hint: 'C', run: () => (setUi({ newIssue: {} }), 'close') },
       { id: 'nav-home', group: nav, label: t('tracker.nav.home'), icon: <House />, run: go(paths.home) },
+      { id: 'nav-teams', group: nav, label: t('tracker.team.plural'), icon: <Users />, run: go(paths.teams) },
+      { id: 'nav-projects', group: nav, label: t('tracker.project.sidebar'), icon: <FolderKanban />, run: go(paths.projects) },
+      ...activeTeams.map((team) => ({ id: `nav-team-${team.id}`, group: nav, label: team.name, icon: <Users />, run: go(paths.team(team.id)) })),
       { id: 'nav-inbox', group: nav, label: t('tracker.palette.goInbox'), icon: <Inbox />, hint: 'G I', run: go(paths.inbox) },
       { id: 'nav-report', group: nav, label: t('tracker.nav.report'), icon: <Bug />, hint: '⇧R', run: go(paths.report) },
       { id: 'nav-issues', group: nav, label: t('tracker.nav.issues'), icon: <List />, run: go(paths.issues) },

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"testing"
 	"testing/fstest"
@@ -161,6 +162,68 @@ func TestProjectsAndAssignments(t *testing.T) {
 	}))
 }
 
+func TestProjectDeliveryAndScopedProgress(t *testing.T) {
+	db, _ := testutil.Database(t, Open)
+	require.NoError(t, db.EnsureWorkspace(t.Context(), "delivery"))
+	actor := domain.Actor{Person: domain.Person{Sub: "alex", Name: "Alex"}, Role: "Admin"}
+	require.NoError(t, db.InWorkspace(t.Context(), "delivery", true, func(tx *Tx) error {
+		project, err := tx.CreateProject(ProjectCreate{
+			Name: "Launch", Outcome: "Self-service onboarding", TargetDate: new("0001-01-01"), Phase: new("planned"),
+		}, actor)
+		require.NoError(t, err)
+		require.Equal(t, new("0001-01-01"), project.TargetDate)
+		require.Equal(t, new("planned"), project.Phase)
+		require.Equal(t, domain.Progress{}, project.Progress)
+		other, err := tx.CreateProject(ProjectCreate{Name: "Other"}, actor)
+		require.NoError(t, err)
+		statuses, err := tx.Statuses()
+		require.NoError(t, err)
+		create := func(kind string, project, parent *string, status int, estimate *string) domain.Issue {
+			t.Helper()
+			issue, err := tx.CreateIssue(IssueCreate{
+				Title: kind, Type: kind, ProjectID: project, ParentID: parent, StatusID: statuses[status].ID, Estimate: estimate,
+			}, actor.Person, nil)
+			require.NoError(t, err)
+			return issue
+		}
+		epic := create("epic", &project.ID, nil, 2, nil)
+		story := create("story", &project.ID, &epic.ID, 4, new("XL"))
+		external := create("story", &other.ID, &epic.ID, 2, new("L"))
+		create("task", &other.ID, &story.ID, 4, new("S"))
+		create("task", nil, &story.ID, 4, new("XL"))
+		create("feature", &project.ID, &external.ID, 4, new("L"))
+		create("task", &project.ID, &epic.ID, 2, new("M"))
+		create("task", &project.ID, nil, 0, nil)
+		create("task", &project.ID, &story.ID, 5, new("XL"))
+		deleted := create("task", &project.ID, &story.ID, 4, new("XL"))
+		require.NoError(t, tx.DeleteIssue(deleted.ID, actor))
+
+		project, err = tx.PatchProject(project.ID, ProjectPatch{TargetDate: field("9999-12-31"), Phase: field("completed")}, actor)
+		require.NoError(t, err)
+		require.Equal(t, "Self-service onboarding", project.Outcome)
+		require.Equal(t, new("9999-12-31"), project.TargetDate)
+		require.Equal(t, new("completed"), project.Phase)
+		require.False(t, project.Archived)
+		require.Equal(t, 6, project.IssueCount)
+		require.Equal(t, 3, project.OpenIssueCount)
+		require.Equal(t, domain.Progress{Total: 3, Completed: 1, Points: domain.ProgressPoints{Total: 8, Completed: 5}}, project.Progress)
+		list, err := tx.Projects(false)
+		require.NoError(t, err)
+		require.Len(t, list, 2)
+		require.Equal(t, project, list[0])
+		require.Equal(t, domain.Progress{Total: 1, Completed: 1, Points: domain.ProgressPoints{Total: 2, Completed: 2}}, list[1].Progress)
+
+		clear := Field[string]{Present: true}
+		cleared, err := tx.PatchProject(project.ID, ProjectPatch{Outcome: new(""), TargetDate: clear, Phase: clear}, actor)
+		require.NoError(t, err)
+		require.Empty(t, cleared.Outcome)
+		require.Nil(t, cleared.TargetDate)
+		require.Nil(t, cleared.Phase)
+		require.Equal(t, project.Progress, cleared.Progress)
+		return nil
+	}))
+}
+
 func TestProjectSeedAssignment(t *testing.T) {
 	database, _ := testutil.Database(t, Open)
 	require.NoError(t, database.SeedDev(t.Context(), "seed"))
@@ -197,22 +260,69 @@ func TestProjectSeedAssignment(t *testing.T) {
 	}))
 }
 
-func TestProjectsMigrationFromV010(t *testing.T) {
+func projectDatabaseBefore(t *testing.T, version int) (*pgstore.Store, string) {
+	t.Helper()
 	legacy := fstest.MapFS{}
 	paths, err := fs.Glob(migrations, "migrations/*.sql")
 	require.NoError(t, err)
+	limit := fmt.Sprintf("migrations/%03d", version)
 	for _, path := range paths {
-		if path >= "migrations/008" {
+		if path >= limit {
 			continue
 		}
 		source, err := migrations.ReadFile(path)
 		require.NoError(t, err)
 		legacy[path] = &fstest.MapFile{Data: source}
 	}
-	require.Len(t, legacy, 7)
-	old, dsn := testutil.Database(t, func(ctx context.Context, dsn string) (*pgstore.Store, error) {
+	require.Len(t, legacy, version-1)
+	return testutil.Database(t, func(ctx context.Context, dsn string) (*pgstore.Store, error) {
 		return pgstore.Open(ctx, dsn, legacy, "tracker_schema_migrations")
 	})
+}
+
+func TestProjectDeliveryMigration(t *testing.T) {
+	old, dsn := projectDatabaseBefore(t, 18)
+	projectID, issueID, statusID := ulid.Make().String(), ulid.Make().String(), ulid.Make().String()
+	require.NoError(t, old.Do(t.Context(), true, func(tx *pgstore.Tx) error {
+		if err := tx.Exec(`INSERT INTO tracker_workspace (id,key,name,issue_seq) VALUES ('legacy','APT','Existing workspace',1)`); err != nil {
+			return err
+		}
+		if err := tx.Exec(`INSERT INTO tracker_project (id,workspace_id,name,description,color,archived_at)
+			VALUES ($1,'legacy','Existing','Keep these notes','blue',now())`, projectID); err != nil {
+			return err
+		}
+		if err := tx.Exec(`INSERT INTO tracker_status (id,workspace_id,name,category,position) VALUES ($1,'legacy','Done','completed',0)`, statusID); err != nil {
+			return err
+		}
+		return tx.Exec(`INSERT INTO tracker_issue (id,workspace_id,number,title,type,status_id,reporter_sub,reporter_name,project_id,estimate)
+			VALUES ($1,'legacy',1,'Existing issue','task',$2,'existing','Existing',$3,'M')`, issueID, statusID, projectID)
+	}))
+	database, err := Open(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.NoError(t, database.InWorkspace(t.Context(), "legacy", false, func(tx *Tx) error {
+		project, err := tx.Project(projectID)
+		require.NoError(t, err)
+		require.Equal(t, "Keep these notes", project.Description)
+		require.True(t, project.Archived)
+		require.Empty(t, project.Outcome)
+		require.Nil(t, project.TargetDate)
+		require.Nil(t, project.Phase)
+		require.Equal(t, domain.Progress{Total: 1, Completed: 1, Points: domain.ProgressPoints{Total: 3, Completed: 3}}, project.Progress)
+		issue, err := tx.Issue(issueID)
+		require.NoError(t, err)
+		require.Equal(t, &projectID, issue.ProjectID)
+		require.Equal(t, statusID, issue.StatusID)
+		require.Nil(t, issue.TeamID)
+		teams, err := tx.Teams("existing")
+		require.NoError(t, err)
+		require.Empty(t, teams)
+		return nil
+	}))
+}
+
+func TestProjectsMigrationFromV010(t *testing.T) {
+	old, dsn := projectDatabaseBefore(t, 8)
 	issueID, statusID := ulid.Make().String(), ulid.Make().String()
 	require.NoError(t, old.Do(t.Context(), true, func(tx *pgstore.Tx) error {
 		if err := tx.Exec(`INSERT INTO tracker_workspace (id,key,name,issue_seq) VALUES ('legacy','APT','Existing workspace',1)`); err != nil {

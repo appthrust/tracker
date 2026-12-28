@@ -95,6 +95,18 @@ describe('issue collection refresh', () => {
     expect(client.getQueryState(untouched.queryKey)?.isInvalidated).toBe(false)
   })
 
+  test('reassigning responsibility updates the old and new team queues, not another team in the same project', async () => {
+    const { poll } = watchEvents()
+    const [a, b, c] = await Promise.all(['Alpha', 'Bravo', 'Charlie'].map((name) => api.teams.create({ name })))
+    const project = await api.projects.create({ name: 'Shared project' })
+    const issue = await api.issues.create({ title: 'Assign me', type: 'task', projectId: project.id, teamId: a.id })
+    const lists = [a, b, c].map(({ id }) => issuesQuery({ team: [id], project: [project.id] }, 'priority'))
+    await Promise.all(lists.map((list) => client.fetchInfiniteQuery(list)))
+    await api.issues.update(issue.id, { teamId: b.id })
+    await poll()
+    expect(lists.map((list) => client.getQueryState(list.queryKey)?.isInvalidated)).toEqual([true, true, false])
+  })
+
   test('a failed initial event read does not block browsing and recovery reconciles the unobserved window', async () => {
     const { events, poll } = watchEvents()
     events.mockRejectedValueOnce(new TrackerApiError(503, undefined))

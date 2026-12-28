@@ -1,11 +1,13 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { createContext, createElement, useContext, useMemo, type ReactNode } from 'react'
 import { agentsQuery, labelsQuery, meQuery, projectsQuery, statusesQuery, viewsQuery, workspaceQuery } from '../../api/queries'
-import type { Agent, Label, Me, Project, Status, View, Workspace } from '../../api/tracker'
+import { teamsQuery } from '../../api/teams'
+import type { Agent, Label, Me, Project, Status, Team, View, Workspace } from '../../api/tracker'
 import { orderStatuses } from '../../model/issues'
 
 const NO_PROJECTS: Project[] = []
 const NO_AGENTS: Agent[] = []
+const NO_TEAMS: Team[] = []
 
 /**
  * The caller, workspace, statuses (category order), labels, views,
@@ -25,6 +27,7 @@ function useReferenceData() {
   const { data: labels } = useSuspenseQuery(labelsQuery)
   const { data: views } = useSuspenseQuery(viewsQuery)
   const { data: projects = NO_PROJECTS } = useQuery(projectsQuery)
+  const { data: teams = NO_TEAMS } = useQuery(teamsQuery)
   const { data: agents = NO_AGENTS } = useQuery(agentsQuery)
   return useMemo(() => {
     const statuses = orderStatuses(rawStatuses)
@@ -35,8 +38,10 @@ function useReferenceData() {
     const projectById = new Map<string, Project>(sortedProjects.map((project) => [project.id, project]))
     const sortedAgents = [...agents].sort((a, b) => a.name.localeCompare(b.name))
     const activeAgents = sortedAgents.filter((agent) => !agent.disabled)
-    return { me, workspace, statuses, labels, views, statusById, labelById, projects: sortedProjects, activeProjects, projectById, agents: sortedAgents, activeAgents }
-  }, [me, workspace, rawStatuses, labels, views, projects, agents])
+    const teamById = new Map(teams.map((team) => [team.id, team]))
+    const activeTeams = teams.filter((team) => !team.archived)
+    return { me, workspace, statuses, labels, views, statusById, labelById, projects: sortedProjects, activeProjects, projectById, agents: sortedAgents, activeAgents, teams, teamById, activeTeams }
+  }, [me, workspace, rawStatuses, labels, views, projects, agents, teams])
 }
 
 // One set of query observers and lookup tables for the entire issue surface,
@@ -52,6 +57,9 @@ interface ReferenceData {
   projects: Project[]
   activeProjects: Project[]
   projectById: Map<string, Project>
+  teams: Team[]
+  activeTeams: Team[]
+  teamById: Map<string, Team>
   agents: Agent[]
   activeAgents: Agent[]
 }

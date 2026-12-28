@@ -64,6 +64,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func (a *API) route(pattern string, mutation, roles, unregistered bool, fn endpoint) {
 	method, path, _ := bytes.Cut([]byte(pattern), []byte(" "))
+	teamMutation := mutation && (string(path) == "/teams" || bytes.HasPrefix(path, []byte("/teams/")))
 	a.mux.HandleFunc(string(method)+" /api/tracker/v1"+string(path), func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
@@ -143,6 +144,11 @@ func (a *API) route(pattern string, mutation, roles, unregistered bool, fn endpo
 				if name != "" {
 					s.actor.Name = name
 				}
+			}
+			// A user's keys share their idempotency records. Reject key writes
+			// before execute can replay a signed-in Team creation.
+			if key && teamMutation {
+				return httpx.Forbidden()
 			}
 			var err error
 			body, status, err = a.execute(s, fn)

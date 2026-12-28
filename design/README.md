@@ -25,6 +25,9 @@ built the same way needs **zero platform changes**.
 In scope (v1):
 
 - One workspace per installation (= the installing Project).
+- [Teams](API.md#teams) organize shared responsibility inside a workspace,
+  without granting access. [Projects](API.md#outcome-and-delivery) express an
+  intended outcome, a target date and a human-set phase. Both are optional.
 - Issues with identifier `KEY-n`, title, Markdown description, type, priority,
   status, assignee, labels, due date, parent/child, blocking links; since 0.1.7 the parent link also
   carries epics and user stories (epic › story › work item, [API.md](./API.md)
@@ -36,7 +39,7 @@ In scope (v1):
   palette.
 - Workspace settings: key, statuses, labels (Team `Admin` only).
 
-Out of scope (v1, revisit in v2): Linear Projects/Cycles, Slack
+Out of scope (v1, revisit in v2): Linear synchronization, Slack
 notifications, GitHub Issue export, anonymous/external intake, SSE push,
 custom fields.
 
@@ -198,6 +201,13 @@ not a prerequisite.
 - Routes: `/` (daily work), `/issues` (all issues), `/board`, `/views/<id>`,
   `/issues/<identifier>` (full page; also opens as a side panel from list),
   `/report` (bug report form), `/settings/{workspace,statuses,labels}`.
+- `/projects` and `/projects/<id>` show outcomes and work progress. The
+  overview links to themes, user goals, work items and saved perspectives.
+  Saving a view never changes issue membership.
+- `/teams` and `/teams/<id>` show shared queues and self-service membership.
+  Members join from a link with their existing workspace access. A team
+  assignment does not change the personal assignee, project or access.
+  The team filter also works in lists, boards and saved views.
 - Keyboard: `C` new issue, `Shift+R` report bug, `Cmd/Ctrl+K` palette
   (navigate, change status/assignee/priority/labels on selection), `J/K`
   move, `X` select, `Enter` open, `Esc` close, `/` focus filter.

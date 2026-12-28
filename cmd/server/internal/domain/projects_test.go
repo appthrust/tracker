@@ -28,6 +28,36 @@ func TestValidateProject(t *testing.T) {
 	}
 }
 
+func TestValidateProjectDelivery(t *testing.T) {
+	project := Project{Name: "Launch", Color: "blue", Outcome: strings.Repeat("あ", 341) + "!"}
+	require.NoError(t, ValidateProject(project))
+	for _, outcome := range []string{project.Outcome + "!", "\xff", "text\x00"} {
+		invalid := project
+		invalid.Outcome = outcome
+		require.Error(t, ValidateProject(invalid))
+	}
+	for _, date := range []string{"0001-01-01", "2000-02-29", "2024-02-29", "9999-12-31"} {
+		project.TargetDate = &date
+		require.NoError(t, ValidateProject(project), date)
+	}
+	for _, date := range []string{
+		"", "0000-01-01", "10000-01-01", "1900-02-29", "2025-02-29", "2026-04-31", "2026-13-01",
+		"2026-1-01", "2026-01-1", "2026-01-01T00:00:00Z", " 2026-01-01",
+	} {
+		project.TargetDate = &date
+		require.Error(t, ValidateProject(project), date)
+	}
+	project.TargetDate = nil
+	for _, phase := range []string{"planned", "active", "completed"} {
+		project.Phase = &phase
+		require.NoError(t, ValidateProject(project), phase)
+	}
+	for _, phase := range []string{"", "archived", "Active", "completed "} {
+		project.Phase = &phase
+		require.Error(t, ValidateProject(project), phase)
+	}
+}
+
 func TestProjectPermissions(t *testing.T) {
 	for _, role := range []string{"Viewer", "Editor", "Admin"} {
 		for _, action := range []Action{CreateProject, EditProject, ArchiveProject, DeleteProject} {

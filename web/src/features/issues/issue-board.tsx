@@ -27,6 +27,7 @@ import { PageControls, type PagedSection } from './issue-pages'
 import { issueTotals, type StatusColumn } from './issue-sections'
 import { IssueSlot } from './issue-window'
 import { AssigneePicker, EstimatePicker, IssueProjectPicker, LabelPill, PriorityPicker, SprintPicker, useIssueEditor } from './properties'
+import { TeamLink } from '../teams/team-picker'
 import { useReference } from './use-reference'
 import { ProgressBar, StatusIcon, TypeIcon } from './visuals'
 
@@ -222,13 +223,14 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
           <EstimatePicker issue={issue} />
           {rows.showSprint ? <SprintPicker issue={issue} /> : null}
           {rows.showProject && issue.projectId ? <IssueProjectPicker issue={issue} /> : null}
+          {issue.teamId && rows.team?.length !== 1 ? <TeamLink id={issue.teamId} /> : null}
           {issue.labelIds.map((id) => {
             const label = labelById.get(id)
             return label ? <LabelPill key={id} name={label.name} color={label.color} /> : null
           })}
           {issue.report ? <span className="truncate text-[11px] text-stone-400">{issue.report.environment}</span> : null}
         </div>
-        {expanded && rows.sprintScreen && issue.type === 'story' ? <NestedWork story={issue} project={rows.project} onOpen={onOpen} compact /> : null}
+        {expanded && rows.sprintScreen && issue.type === 'story' ? <NestedWork story={issue} project={rows.project} team={rows.team} onOpen={onOpen} compact /> : null}
       </div>
   )
 }

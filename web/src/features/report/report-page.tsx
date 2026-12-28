@@ -1,8 +1,9 @@
 // `/report`: the bug report form. Creates a `type=bug` issue with the
-// AppThrust report fields (and a project, starting as the list/board scope),
-// uploads the pasted/dropped screenshots to it, and lands on the new issue
-// with a toast linking to "Reported by me" (`/reported`). `?version=` (from a
-// link on a release page) prefills the version.
+// AppThrust report fields (and a project and a responsible team, starting as
+// the list/board scope and the team scope), uploads the pasted/dropped
+// screenshots to it, and lands on the new issue with a toast linking to
+// "Reported by me" (`/reported`). `?version=` (from a link on a release page)
+// prefills the version.
 import { useNavigate } from '@tanstack/react-router'
 import { Bug } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
@@ -15,6 +16,7 @@ import { ActionError, Button, cn, Field, HrefLink, Kbd, Notice, SelectInput, sho
 import { ChooseFilesButton, PendingPreviews, PendingRefusals, usePendingAttachments } from '../issues/pending-attachments'
 import { ProjectField } from '../issues/projects'
 import { useReference } from '../issues/use-reference'
+import { TeamField } from '../teams/team-picker'
 import { MOD_KEY, uiStore } from '../ui-state'
 import { EMPTY_REPORT, ReportFields, type ReportProblems } from './report-fields'
 
@@ -26,8 +28,11 @@ export function ReportPage({ version }: { version?: string }) {
   const id = useId()
   const [title, setTitle] = useState('')
   const [priority, setPriority] = useState<Priority>('medium')
-  const { activeProjects } = useReference()
+  const { activeProjects, activeTeams } = useReference()
   const [projectId, setProjectId] = useState<string | null>(() => activeProjects.find((project) => project.id === uiStore.state.scope)?.id ?? null)
+  // Checked on every render: teams may load after the form opens, or be archived meanwhile.
+  const [chosenTeam, setChosenTeam] = useState(() => uiStore.state.teamScope)
+  const teamId = activeTeams.find((team) => team.id === chosenTeam)?.id ?? null
   const [draft, setDraft] = useState<ReportDraft>({ ...EMPTY_REPORT, version: version ?? '' })
   const shots = usePendingAttachments()
   const [submitted, setSubmitted] = useState(false)
@@ -41,7 +46,7 @@ export function ReportPage({ version }: { version?: string }) {
     event?.preventDefault()
     setSubmitted(true)
     if (Object.keys(all).length > 0 || create.isPending || shots.uploading) return
-    const issue = await create.mutateAsync({ title: title.trim(), type: 'bug', priority, report: toReport(draft), projectId: projectId ?? undefined }).catch(() => undefined)
+    const issue = await create.mutateAsync({ title: title.trim(), type: 'bug', priority, report: toReport(draft), projectId: projectId ?? undefined, teamId: teamId ?? undefined }).catch(() => undefined)
     if (!issue) return
     const failed = await shots.upload(issue.id)
     if (failed.length > 0) return setUploadFailure({ identifier: issue.identifier, failed })
@@ -107,6 +112,9 @@ export function ReportPage({ version }: { version?: string }) {
           <div className="grid gap-4 sm:grid-cols-3">
             <Field id={`${id}-project`} label={t('tracker.project.label')}>
               <ProjectField id={`${id}-project`} value={projectId} onChange={setProjectId} />
+            </Field>
+            <Field id={`${id}-team`} label={t('tracker.team.label')}>
+              <TeamField id={`${id}-team`} value={teamId} onChange={setChosenTeam} />
             </Field>
             <Field id={`${id}-priority`} label={t('tracker.property.priority')}>
               <SelectInput id={`${id}-priority`} value={priority} onChange={(event) => setPriority(event.target.value as Priority)}>

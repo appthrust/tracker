@@ -10,6 +10,8 @@ import { HomePage } from '../features/home/home-page'
 import { IssuePage } from '../features/issues/issue-detail'
 import { EpicsPage } from '../features/issues/epics-page'
 import { IssuesPage } from '../features/issues/issues-page'
+import { ProjectsPage, ProjectPage } from '../features/projects/projects-page'
+import { TeamsPage, TeamPage } from '../features/teams/teams-page'
 import { ReportPage } from '../features/report/report-page'
 import { SettingsPage, type SettingsTab } from '../features/settings/settings-page'
 import { SprintPage } from '../features/sprints/sprint-page'
@@ -26,6 +28,26 @@ export const homeRoute = createRoute({
     if (target) throw redirect(target as never)
   },
   component: HomePage,
+})
+
+const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/projects', component: ProjectsPage })
+const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$projectId',
+  component: function ProjectRoute() {
+    const { projectId } = projectRoute.useParams()
+    return <ProjectPage key={projectId} projectId={projectId} />
+  },
+})
+
+const teamsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/teams', component: TeamsPage })
+const teamRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/teams/$teamId',
+  component: function TeamRoute() {
+    const { teamId } = teamRoute.useParams()
+    return <TeamPage key={teamId} teamId={teamId} />
+  },
 })
 
 export const listRoute = createRoute({
@@ -174,6 +196,10 @@ const settingsTab = (tab: SettingsTab) =>
 
 export const routeTree = rootRoute.addChildren([
   homeRoute,
+  projectsRoute,
+  projectRoute,
+  teamsRoute,
+  teamRoute,
   listRoute,
   boardRoute,
   reportedRoute,

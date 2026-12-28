@@ -2,8 +2,8 @@
 // and the open requests (pinned above the description, answerable in place),
 // Markdown description, bug report fields, an epic's or story's children with
 // progress, relations, attachments, timeline and comment box, with a
-// properties sidebar (parent, estimate, sprint and, for an agent assignee, the
-// person who delegated it). Title and description edits carry the
+// properties sidebar (responsible team, parent, estimate, sprint and, for an agent
+// assignee, the person who delegated it). Title and description edits carry the
 // `updatedAt` they were made against: if someone else wrote in between, the
 // draft stays and a notice offers to load the latest version instead of
 // overwriting it. Rendered as the full page (`/issues/APT-12`) or as the side
@@ -24,6 +24,7 @@ import { RequestCard } from '../agents/request-card'
 import { RunBlock } from '../agents/run-block'
 import { setUi } from '../ui-state'
 import { ReportFields, type ReportProblems } from '../report/report-fields'
+import { IssueTeamPicker } from '../teams/team-picker'
 import { Attachments, markdownFor, transferFiles, useUploader } from './attachments'
 import { HierarchySection, IssueBreadcrumb, IssueParentPicker, parentLabel } from './hierarchy'
 import { AssigneePicker, EstimatePicker, IssueProjectPicker, LabelsPicker, PriorityPicker, SprintPicker, StatusPicker, TypePicker, useIssueEditor } from './properties'
@@ -565,6 +566,9 @@ function PropertiesBar({ issue }: { issue: Issue }) {
       <div className="w-32">
         <PriorityPicker issue={issue} variant="row" />
       </div>
+      <div className="w-44">
+        <IssueTeamPicker issue={issue} />
+      </div>
       <div className="w-56">
         <AssigneePicker issue={issue} variant="row" />
         {issue.delegator ? <p className="px-2 pb-0.5 text-[11px] text-stone-500">{t('tracker.agent.delegatedBy', { name: issue.delegator.name })}</p> : null}
@@ -614,6 +618,7 @@ function PropertiesSidebar({ issue }: { issue: Issue }) {
       {row(t('tracker.property.status'), <StatusPicker issue={issue} variant="row" />)}
       {row(t('tracker.project.label'), <IssueProjectPicker issue={issue} variant="row" />)}
       {row(t('tracker.property.priority'), <PriorityPicker issue={issue} variant="row" />)}
+      {row(t('tracker.team.label'), <IssueTeamPicker issue={issue} />)}
       {row(t('tracker.property.assignee'), <AssigneePicker issue={issue} variant="row" />)}
       {issue.assignee?.kind === 'agent' && issue.assignee.agent ? row('', <p className="px-2 text-[11px] text-stone-500">{t('tracker.agent.ownedBy', { name: issue.assignee.agent.owner.name })}</p>) : null}
       {issue.delegator ? row(t('tracker.property.delegator'), <span className="flex items-center gap-2 px-2 text-[13px] text-stone-700"><ActorAvatar actor={{ ...issue.delegator, kind: 'person' }} />{issue.delegator.name}</span>) : null}

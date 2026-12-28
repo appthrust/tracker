@@ -88,12 +88,70 @@ func TestProjectLifecycleAndAuthorization(t *testing.T) {
 	require.Nil(t, page.Items[0].ProjectID)
 }
 
+func TestProjectDeliveryAndScopedProgress(t *testing.T) {
+	h := newHarness(t)
+	other := call[map[string]json.RawMessage](h, "viewer", "POST", "/projects", map[string]string{"name": "Other"}, 201)
+	require.JSONEq(t, `""`, string(other["outcome"]))
+	require.JSONEq(t, `null`, string(other["targetDate"]))
+	require.JSONEq(t, `null`, string(other["phase"]))
+	require.JSONEq(t, `{"total":0,"completed":0,"points":{"total":0,"completed":0}}`, string(other["progress"]))
+	var otherID string
+	require.NoError(t, json.Unmarshal(other["id"], &otherID))
+
+	outcome := strings.Repeat("あ", 341) + "!"
+	project := call[domain.Project](h, "viewer", "POST", "/projects", map[string]string{
+		"name": "Launch", "description": "Notes", "outcome": outcome, "targetDate": "2028-02-29", "phase": "active",
+	}, 201)
+	path := "/projects/" + project.ID
+	require.Equal(t, outcome, project.Outcome)
+	require.Equal(t, new("2028-02-29"), project.TargetDate)
+	require.Equal(t, new("active"), project.Phase)
+	require.Equal(t, project, call[domain.Project](h, "viewer", "GET", path, nil, 200))
+
+	story := call[domain.Issue](h, "viewer", "POST", "/issues", map[string]string{
+		"title": "Sign up", "type": "story", "projectId": project.ID, "estimate": "XL",
+	}, 201)
+	task := call[domain.Issue](h, "viewer", "POST", "/issues", map[string]string{
+		"title": "Form", "type": "task", "projectId": project.ID, "parentId": story.ID, "estimate": "S",
+	}, 201)
+	call[domain.Issue](h, "viewer", "POST", "/issues", map[string]string{
+		"title": "Email", "type": "task", "projectId": otherID, "parentId": story.ID, "estimate": "XL",
+	}, 201)
+	call[any](h, "viewer", "PATCH", path, map[string]any{"archived": true, "phase": "completed"}, 403)
+	updated := call[domain.Project](h, "viewer", "PATCH", path, map[string]string{"phase": "completed"}, 200)
+	require.Equal(t, project.Outcome, updated.Outcome)
+	require.Equal(t, project.TargetDate, updated.TargetDate)
+	require.Equal(t, new("completed"), updated.Phase)
+	require.False(t, updated.Archived)
+	require.Equal(t, 2, updated.IssueCount)
+	require.Equal(t, 2, updated.OpenIssueCount)
+	require.Equal(t, domain.Progress{Total: 1, Points: domain.ProgressPoints{Total: 2}}, updated.Progress)
+	require.Equal(t, updated, call[domain.Project](h, "viewer", "GET", path, nil, 200))
+	list := call[items[domain.Project]](h, "viewer", "GET", "/projects", nil, 200)
+	require.Contains(t, list.Items, updated)
+	require.Equal(t, task, call[domain.Issue](h, "viewer", "GET", "/issues/"+task.ID, nil, 200))
+
+	archived := call[domain.Project](h, "admin", "PATCH", path, map[string]bool{"archived": true}, 200)
+	require.Equal(t, updated.Phase, archived.Phase)
+	cleared := call[domain.Project](h, "viewer", "PATCH", path, map[string]any{"outcome": "", "targetDate": nil, "phase": nil}, 200)
+	require.Empty(t, cleared.Outcome)
+	require.Nil(t, cleared.TargetDate)
+	require.Nil(t, cleared.Phase)
+	require.True(t, cleared.Archived)
+	require.Equal(t, project.Description, cleared.Description)
+	require.Equal(t, updated.Progress, cleared.Progress)
+	require.Equal(t, cleared, call[domain.Project](h, "viewer", "GET", path, nil, 200))
+}
+
 func TestProjectRequestValidation(t *testing.T) {
 	h := newHarness(t)
 	project := call[domain.Project](h, "viewer", "POST", "/projects", map[string]string{"name": "Valid"}, 201)
 	for _, input := range []map[string]any{
 		{"name": ""}, {"name": " "}, {"name": strings.Repeat("あ", 61)}, {"name": nil},
 		{"description": strings.Repeat("あ", 1366)}, {"description": nil},
+		{"outcome": strings.Repeat("あ", 342)}, {"outcome": nil}, {"outcome": "text\x00"},
+		{"targetDate": ""}, {"targetDate": "0000-01-01"}, {"targetDate": "2026-02-29"}, {"targetDate": 20260101},
+		{"phase": ""}, {"phase": "archived"}, {"phase": false}, {"progress": map[string]any{}},
 		{"color": "unknown"}, {"color": ""}, {"color": nil}, {"unknown": true},
 	} {
 		call[any](h, "viewer", "PATCH", "/projects/"+project.ID, input, 400)
@@ -144,6 +202,17 @@ func TestOpenAPIProjectContract(t *testing.T) {
 	require.Contains(t, document.Components.Schemas["Filter"].Properties, "project")
 	require.Contains(t, string(document.Components.Schemas["Activity"].Properties["field"]), `"project"`)
 	for _, name := range []string{"Project", "ProjectCreate", "ProjectPatch"} {
-		require.Contains(t, document.Components.Schemas, name)
+		schema := document.Components.Schemas[name]
+		for _, field := range []string{"outcome", "targetDate", "phase", "progress"} {
+			if name == "Project" {
+				require.Contains(t, schema.Properties, field)
+				require.Contains(t, schema.Required, field)
+			} else if field == "progress" {
+				require.NotContains(t, schema.Properties, field)
+			} else {
+				require.Contains(t, schema.Properties, field)
+				require.NotContains(t, schema.Required, field)
+			}
+		}
 	}
 }
