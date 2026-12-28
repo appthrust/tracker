@@ -253,6 +253,14 @@ func ValidateTeam(team Team) error {
 	return nil
 }
 
+func validTargetDate(value *string) bool {
+	if value == nil {
+		return true
+	}
+	date, err := time.Parse(time.DateOnly, *value)
+	return err == nil && date.Year() >= 1
+}
+
 func ValidateProject(project Project) error {
 	if !Text(project.Name, 1, 60) {
 		return errors.New("Project name must contain 1 to 60 characters")
@@ -263,11 +271,8 @@ func ValidateProject(project Project) error {
 	if len(project.Outcome) > 1024 || !utf8.ValidString(project.Outcome) || strings.ContainsRune(project.Outcome, '\x00') {
 		return errors.New("Project outcome must be valid UTF-8 text without NUL and at most 1024 bytes")
 	}
-	if project.TargetDate != nil {
-		date, err := time.Parse(time.DateOnly, *project.TargetDate)
-		if err != nil || date.Year() < 1 {
-			return errors.New("Project target date must be YYYY-MM-DD with a year from 0001 to 9999")
-		}
+	if !validTargetDate(project.TargetDate) {
+		return errors.New("Project target date must be YYYY-MM-DD with a year from 0001 to 9999")
 	}
 	if project.Phase != nil && !slices.Contains([]string{"planned", "active", "completed"}, *project.Phase) {
 		return errors.New("Project phase must be planned, active, or completed")
@@ -308,6 +313,11 @@ func ValidateFilter(filter Filter) error {
 	for _, id := range filter.Team {
 		if id != "none" && !ValidID(id) {
 			return &FieldError{Path: "filter.team", Message: "Team filter must contain team IDs or none"}
+		}
+	}
+	for _, id := range filter.Milestone {
+		if id != "none" && !ValidID(id) {
+			return &FieldError{Path: "filter.milestone", Message: "Milestone filter must contain milestone IDs or none"}
 		}
 	}
 	for _, id := range filter.Sprint {

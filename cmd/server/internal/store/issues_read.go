@@ -18,7 +18,7 @@ const issueColumns = `i.id,w.key,i.number,i.title,i.type,i.priority,i.status_id,
 	(SELECT json_build_object('id',p.id,'identifier',w.key||'-'||p.number,'title',p.title,'statusId',p.status_id) FROM tracker_issue p WHERE p.id=i.parent_id AND p.workspace_id=i.workspace_id AND p.deleted_at IS NULL),
 	to_char(i.due_on,'YYYY-MM-DD'),i.report,
 	(SELECT count(*) FROM tracker_comment c WHERE c.issue_id=i.id AND c.deleted_at IS NULL),
-	(SELECT count(*) FROM tracker_attachment a WHERE a.issue_id=i.id),i.created_at,i.updated_at,i.completed_at,i.project_id,i.team_id,
+	(SELECT count(*) FROM tracker_attachment a WHERE a.issue_id=i.id),i.created_at,i.updated_at,i.completed_at,i.project_id,i.team_id,i.milestone_id,
 	lineage.epic,lineage.story,rollup.progress,i.estimate,
 	(SELECT jsonb_build_object('id',sp.id,'number',sp.number,'name',sp.name,'state',CASE WHEN sp.closed_at IS NOT NULL THEN 'closed' WHEN sp.started_at IS NOT NULL THEN 'active' ELSE 'planned' END) FROM tracker_sprint sp WHERE sp.id=i.sprint_id),
 	CASE WHEN i.delegator_sub IS NULL THEN NULL ELSE jsonb_build_object('sub',i.delegator_sub,'name',i.delegator_name) END,
@@ -79,7 +79,7 @@ func scanIssue(row scanner, now time.Time) (domain.Issue, error) {
 	item.Children = []domain.IssueRef{}
 	item.Blocks = []domain.IssueRef{}
 	item.BlockedBy = []domain.IssueRef{}
-	err := row.Scan(&item.ID, &key, &item.Number, &item.Title, &item.Type, &item.Priority, &item.StatusID, &sub, &name, &item.Reporter.Sub, &item.Reporter.Name, pq.Array(&item.LabelIDs), &parent, &due, &report, &item.CommentCount, &item.AttachmentCount, &item.CreatedAt, &item.UpdatedAt, &item.CompletedAt, &item.ProjectID, &item.TeamID, &epic, &story, &progress, &item.Estimate, &sprint, &delegator, &activeRun, &item.OpenRequestCount, &item.Description)
+	err := row.Scan(&item.ID, &key, &item.Number, &item.Title, &item.Type, &item.Priority, &item.StatusID, &sub, &name, &item.Reporter.Sub, &item.Reporter.Name, pq.Array(&item.LabelIDs), &parent, &due, &report, &item.CommentCount, &item.AttachmentCount, &item.CreatedAt, &item.UpdatedAt, &item.CompletedAt, &item.ProjectID, &item.TeamID, &item.MilestoneID, &epic, &story, &progress, &item.Estimate, &sprint, &delegator, &activeRun, &item.OpenRequestCount, &item.Description)
 	if err != nil {
 		return item, err
 	}
@@ -330,6 +330,7 @@ func (t *Tx) issueQuery(f domain.Filter, subject, groupBy string) (issueQuery, e
 	}
 	nullableIDs("i.project_id", f.Project)
 	nullableIDs("i.team_id", f.Team)
+	nullableIDs("i.milestone_id", f.Milestone)
 	if len(f.Sprint) > 0 {
 		condition := "i.sprint_id=ANY(" + bind(pq.Array(f.Sprint)) + ")"
 		if slices.Contains(f.Sprint, "none") {

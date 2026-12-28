@@ -16,7 +16,7 @@ import { NO_PANEL_TABS, parsePanelTabs, serializePanelTabs, type PanelTabs } fro
 export type NewIssueDefaults = { statusId?: string; projectId?: string | null; teamId?: string | null; milestoneId?: string; type?: IssueType; parent?: IssueSummary; sprintId?: string }
 
 /** Where the command palette opens: its root, or straight at a pick for the targets (E opens the estimate). */
-export type PaletteStart = 'root' | 'estimate'
+export type PaletteStart = 'root' | 'estimate' | 'milestone'
 
 type UiState = {
   palette: boolean
@@ -30,6 +30,7 @@ type UiState = {
   scope: string | null
   /** A team's page or an issue list scoped to exactly one team. */
   teamScope: string | null
+  milestoneScope?: string
   /** Unit of the burndown and velocity charts. */
   chartUnit: Unit
   /** The open sprint a sprint screen shows (its page, the current sprint): new issues (C) join it. */
@@ -70,6 +71,12 @@ export function setPanelTabs(update: (tabs: PanelTabs) => PanelTabs) {
   } catch {
     // Storage full or blocked: the tabs still work until the page reloads.
   }
+}
+
+/** A milestone belongs to one project. Never silently drop part of a mixed selection. */
+export function sharedProjectId(issues: readonly IssueSummary[]) {
+  const id = issues[0]?.projectId
+  return id && issues.every((issue) => issue.projectId === id) ? id : null
 }
 
 /** The issues a command applies to: the X-selection when there is one, else the focused issue. */

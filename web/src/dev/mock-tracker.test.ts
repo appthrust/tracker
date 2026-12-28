@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
+import { createTrackerApi } from '../api/tracker'
 import type { Agent, Attachment, Burndown, InboxItem, Issue, IssuePage, IssueSummary, Label, Project, Role, Run, Sprint, Status, TimelineItem, TrackerEvent, TrackerRequest, Velocity, View } from '../api/tracker'
 import { ergoInputSHA256 } from '../model/ergo'
 import { addDays, dayInZone } from '../model/sprints'
@@ -6,16 +7,23 @@ import { MOCK_PEOPLE, trackerRoutes } from './mock-tracker'
 
 const BASE = '/api/tracker/v1'
 
+async function mockFetch(path: string, init: RequestInit) {
+  const url = new URL(path, 'http://mock.test')
+  const response = await trackerRoutes(new Request(url, init), url)
+  if (!response) throw new Error(`unhandled ${init.method} ${path}`)
+  return response
+}
+
+const api = createTrackerApi(mockFetch)
+
 async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
-  const url = new URL(`${BASE}${path}`, 'http://mock.test')
   const init: RequestInit = { method, headers: { ...headers } }
   if (body instanceof FormData) init.body = body
   else if (body !== undefined) {
     init.body = JSON.stringify(body)
     init.headers = { ...headers, 'Content-Type': 'application/json' }
   }
-  const response = await trackerRoutes(new Request(url, init), url)
-  if (!response) throw new Error(`unhandled ${method} ${path}`)
+  const response = await mockFetch(`${BASE}${path}`, init)
   const type = response.headers.get('Content-Type') ?? ''
   // Contract assertions read many differently shaped responses; `toMatchObject`/`toEqual` check the shape at runtime.
   const parsed: any = response.status === 204 ? undefined : type.includes('json') ? await response.json() : await response.arrayBuffer() // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -410,12 +418,16 @@ describe('tracker mock: projects', () => {
     const order = [byName.Dashboard, byName['Platform API'], byName['Builder Console']]
     const all = (await list('?sort=number')).items
     for (const issue of all) {
+      expect(issue.milestoneId, issue.identifier).toBeNull()
       const seeded = issue.number <= 30
       const agentReport = issue.number === 41 || issue.number === 42
       expect(issue.projectId, issue.identifier).toBe(agentReport ? byName['Platform API']! : seeded && issue.number % 3 !== 0 ? order[((issue.number % 3) + (issue.number % 2)) % 3]! : null)
     }
     const closed = new Set((await statuses()).filter((status) => status.category === 'completed' || status.category === 'canceled').map((status) => status.id))
     for (const project of items) {
+      expect(project).toMatchObject({ lead: null, teamIds: [], health: null, lastUpdateAt: null })
+      expect(await api.projects.milestones(project.id)).toEqual([])
+      expect(await api.projects.updates(project.id)).toEqual({ items: [], nextCursor: null })
       expect(project.openIssueCount, project.name).toBe(all.filter((issue) => issue.projectId === project.id && !closed.has(issue.statusId)).length)
     }
     expect((await call('GET', `/projects/${byName.Dashboard}`)).body).toMatchObject({ name: 'Dashboard', issueCount: 5 })
@@ -520,6 +532,209 @@ describe('tracker mock: projects', () => {
     await call('POST', '/__mock/reset', { projects: 'none' })
     expect(await projects('?includeArchived=true')).toEqual([])
     expect((await list()).items.every((issue) => issue.projectId === null)).toBe(true)
+  })
+})
+
+describe('tracker mock: project coordination', () => {
+  test('participants are explicit, atomic and independent of membership; archived links can be kept or cleared', async () => {
+    const a = await api.teams.create({ name: 'Delivery' })
+    const b = await api.teams.create({ name: 'Design' })
+    const teamIds = [a.id, b.id].sort()
+    await as('dev-sam')
+    const project = await api.projects.create({ name: 'Launch', leadSub: 'dev-jordan', teamIds: [...teamIds].reverse() })
+    const path = `/projects/${project.id}`
+    expect(project).toMatchObject({ lead: MOCK_PEOPLE.jordan, teamIds, health: null, lastUpdateAt: null })
+    expect(await api.projects.update(project.id, { outcome: 'Publish' })).toMatchObject({ lead: MOCK_PEOPLE.jordan, teamIds })
+    expect((await api.teams.list()).map(({ joined, memberCount }) => [joined, memberCount])).toEqual([[false, 1], [false, 1]])
+    expect((await call('PATCH', `/teams/${a.id}`, { name: 'Renamed' })).status).toBe(403)
+
+    const [agent] = await api.agents.list()
+    for (const leadSub of [`agent:${agent!.id}`, 'agent:unknown', '  ', false]) {
+      expect(await call('PATCH', path, { leadSub, teamIds: [] })).toMatchObject({ status: 400, body: { issues: [{ path: 'leadSub' }] } })
+    }
+    for (const teamIds of [null, [a.id, a.id], [b.id, project.id], [null], a.id]) {
+      expect(await call('PATCH', path, { teamIds, leadSub: 'dev-sam' })).toMatchObject({ status: 400, body: { issues: [{ path: 'teamIds' }] } })
+    }
+    expect(await api.projects.get(project.id)).toMatchObject({ lead: MOCK_PEOPLE.jordan, teamIds })
+    await as('dev-alex', 'Admin')
+    await api.teams.update(a.id, { archived: true })
+    await as('dev-jordan')
+    expect((await call('PATCH', path, { archived: true })).status).toBe(403)
+    expect(await api.projects.update(project.id, { teamIds: [a.id], leadSub: 'dev-sam' })).toMatchObject({ lead: MOCK_PEOPLE.sam, teamIds: [a.id] })
+    expect(await api.projects.update(project.id, { leadSub: null, teamIds: [] })).toMatchObject({ lead: null, teamIds: [] })
+    expect((await call('PATCH', path, { teamIds: [a.id] })).status).toBe(400)
+    expect((await call('POST', '/projects', { name: 'New', teamIds: [a.id] })).status).toBe(400)
+
+    await as('dev-alex', 'Admin')
+    expect((await call('PATCH', path, { archived: true, leadSub: 'dev-alex' })).status).toBe(400)
+    expect((await api.projects.get(project.id)).archived).toBe(false)
+    await api.projects.update(project.id, { archived: true })
+    expect((await call('PATCH', path, { teamIds: [b.id] })).status).toBe(400)
+    expect(await api.projects.update(project.id, { archived: false, teamIds: [b.id], leadSub: 'dev-sam' })).toMatchObject({ lead: MOCK_PEOPLE.sam, teamIds: [b.id] })
+  })
+
+  test('reports retain their authors and Markdown; the newest report alone sets Health and archive preserves history', async () => {
+    const project = await api.projects.create({ name: 'Shipping', phase: 'planned' })
+    const path = `/projects/${project.id}`
+    const report = { health: 'on_track' as const, body: '  **Ready**\n\n- 試験済み\n' }
+    await as('dev-sam')
+    for (const bad of [{ body: ' \n ' }, { body: 'あ'.repeat(2731) }, { health: 'active' }, { author: MOCK_PEOPLE.alex }, { createdAt: project.createdAt }]) {
+      expect((await call('POST', `${path}/updates`, { ...report, ...bad })).status).toBe(400)
+    }
+    for (const bad of [{ health: 'off_track' }, { lastUpdateAt: project.createdAt }]) {
+      expect((await call('PATCH', path, bad)).status).toBe(400)
+    }
+    expect(await api.projects.get(project.id)).toEqual(project)
+    const first = await api.projects.postUpdate(project.id, report)
+    expect(first).toMatchObject({ ...report, projectId: project.id, author: { ...MOCK_PEOPLE.sam, kind: 'person' } })
+    const agent = await call('POST', `${path}/updates`, { health: 'at_risk', body: 'Pending review' }, { 'X-Mock-Agent': 'astra' })
+    expect(agent).toMatchObject({ status: 201, body: { author: { kind: 'agent', agent: { handle: 'astra' } } } })
+    await as('dev-jordan')
+    const last = await api.projects.postUpdate(project.id, { health: 'off_track', body: 'Blocked' })
+    expect(last.author).toMatchObject(MOCK_PEOPLE.jordan)
+    const summary = { health: last.health, lastUpdateAt: last.createdAt, phase: 'planned', updatedAt: project.updatedAt }
+    expect(await api.projects.get(project.id)).toMatchObject(summary)
+    expect(await projectNamed(project.name)).toMatchObject(summary)
+    for (const method of ['PATCH', 'DELETE']) expect((await call(method, `${path}/updates/${first.id}`, report)).status).toBe(404)
+    await as('dev-alex', 'Admin')
+    expect((await call('DELETE', path)).status).toBe(409)
+    await api.projects.update(project.id, { archived: true })
+    expect((await call('POST', `${path}/updates`, report)).status).toBe(409)
+    expect(await api.projects.updates(project.id)).toEqual({ items: [last, agent.body, first], nextCursor: null })
+  })
+
+  test('report cursors stay bound to one project and do not repeat rows when someone posts between pages', async () => {
+    const { id } = await projectNamed('Dashboard')
+    const other = await projectNamed('Platform API')
+    const reports = []
+    for (let i = 0; i < 21; i++) reports.push(await api.projects.postUpdate(id, { health: 'on_track', body: `Week ${i}` }))
+    const page = await api.projects.updates(id)
+    expect(page.items).toEqual(reports.slice(1).reverse())
+    expect(page.nextCursor).toBeTruthy()
+    await as('dev-sam')
+    const newest = await api.projects.postUpdate(id, { health: 'at_risk', body: 'New finding' })
+    expect((await api.projects.updates(id, null, 1)).items).toEqual([newest])
+    expect(await api.projects.updates(id, page.nextCursor, 100)).toEqual({ items: [reports[0]], nextCursor: null })
+    expect((await call('GET', `/projects/${other.id}/updates?cursor=${page.nextCursor}`)).status).toBe(400)
+    expect(await api.projects.updates(other.id)).toEqual({ items: [], nextCursor: null })
+    for (const query of ['limit=0', 'limit=101', 'limit=1.5', 'cursor=bad', 'cursor=bnVsbA']) {
+      expect((await call('GET', `/projects/${id}/updates?${query}`)).status, query).toBe(400)
+    }
+  })
+
+  test('milestones are scoped to a project, ordered by date then name and editable by ordinary project editors', async () => {
+    const { id } = await api.projects.create({ name: 'Release' })
+    const other = await projectNamed('Dashboard')
+    const path = `/projects/${id}/milestones`
+    await as('dev-sam')
+    const later = await api.projects.createMilestone(id, { name: '  Later  ' })
+    expect(later).toMatchObject({ name: 'Later', projectId: id, description: '', targetDate: null, issueCount: 0 })
+    const beta = await api.projects.createMilestone(id, { name: 'Beta', targetDate: '2028-02-29', description: 'Invite users' })
+    const alpha = await api.projects.createMilestone(id, { name: 'Alpha', targetDate: beta.targetDate })
+    expect((await api.projects.milestones(id)).map((item) => item.id)).toEqual([alpha.id, beta.id, later.id])
+    expect((await call('POST', path, { name: ' Beta ' })).status).toBe(409)
+    await api.projects.createMilestone(other.id, { name: 'Beta' })
+    expect((await call('PATCH', `/projects/${other.id}/milestones/${beta.id}`, { name: 'Wrong' })).status).toBe(404)
+    expect((await call('DELETE', `/projects/${other.id}/milestones/${beta.id}`)).status).toBe(404)
+    for (const bad of [{ name: ' ' }, { name: 'x'.repeat(101) }, { description: 'あ'.repeat(1366) }, { description: null }, { targetDate: '2027-02-29' }, { targetDate: '0000-01-01' }, { issueCount: 1 }]) {
+      expect((await call('PATCH', `${path}/${beta.id}`, { name: 'Changed', ...bad })).status).toBe(400)
+    }
+    await as('dev-jordan')
+    expect(await api.projects.updateMilestone(id, beta.id, { targetDate: null })).toEqual({ ...beta, targetDate: null })
+    expect(await api.projects.updateMilestone(id, alpha.id, { targetDate: '0001-01-01' })).toMatchObject({ targetDate: '0001-01-01' })
+    await api.projects.removeMilestone(id, later.id)
+    await as('dev-alex', 'Admin')
+    expect((await call('DELETE', `/projects/${id}`)).status).toBe(409)
+    await api.projects.update(id, { archived: true })
+    expect((await call('POST', path, { name: 'New' })).status).toBe(409)
+    expect((await call('PATCH', `${path}/${alpha.id}`, { name: 'Changed' })).status).toBe(409)
+    expect((await call('DELETE', `${path}/${alpha.id}`)).status).toBe(409)
+    expect((await api.projects.milestones(id)).map((item) => item.name)).toEqual(['Alpha', 'Beta'])
+  })
+
+  test('a project move validates the pair atomically, clears or replaces the milestone, and never moves children', async () => {
+    const a = await projectNamed('Dashboard')
+    const b = await projectNamed('Platform API')
+    const first = await api.projects.createMilestone(a.id, { name: 'Release' })
+    const second = await api.projects.createMilestone(b.id, { name: 'Release' })
+    const start = { projectId: a.id, milestoneId: first.id }
+    const destination = { projectId: b.id, milestoneId: second.id }
+    const task = { type: 'task' as const, title: 'Release notes' }
+    for (const bad of [{ milestoneId: first.id }, { projectId: a.id, milestoneId: second.id }, { projectId: a.id, milestoneId: false }]) {
+      expect(await call('POST', '/issues', { ...task, ...bad })).toMatchObject({ status: 400, body: { issues: [{ path: 'milestoneId' }] } })
+    }
+    const parent = await api.issues.create({ ...task, ...start })
+    const child = await api.issues.create({ ...task, ...start, parentId: parent.id })
+    await as('dev-sam')
+    const path = `/issues/${parent.id}`
+    expect(await call('PATCH', path, { ...start, projectId: b.id, title: 'Not saved' })).toMatchObject({ status: 400, body: { issues: [{ path: 'milestoneId' }] } })
+    expect(await api.issues.get(parent.id)).toMatchObject({ ...start, title: task.title, updatedAt: parent.updatedAt })
+    expect(await api.issues.update(parent.id, { projectId: b.id })).toMatchObject({ projectId: b.id, milestoneId: null })
+    await api.issues.update(parent.id, { milestoneId: second.id })
+    expect(await api.issues.update(parent.id, start)).toMatchObject(start)
+    await api.issues.update(parent.id, destination)
+    expect(await api.issues.get(child.id)).toMatchObject(start)
+    await as('dev-alex', 'Admin')
+    await api.projects.update(b.id, { archived: true })
+    expect(await api.issues.update(parent.id, { title: 'Ready', ...destination })).toMatchObject(destination)
+    expect(await api.issues.update(parent.id, { milestoneId: null })).toMatchObject({ projectId: b.id, milestoneId: null })
+    expect((await call('PATCH', path, { milestoneId: second.id })).status).toBe(400)
+    await api.issues.update(parent.id, start)
+    expect(await api.issues.update(parent.id, { projectId: null })).toMatchObject({ projectId: null, milestoneId: null })
+    const moves = (await api.issues.timeline(parent.id)).flatMap((item) => item.kind === 'activity' && item.activity.field === 'milestone'
+      ? [[item.activity.actor.sub, item.activity.from, item.activity.to]] : [])
+    expect(moves).toEqual([
+      ['dev-sam', first.id, null], ['dev-sam', null, second.id], ['dev-sam', second.id, first.id], ['dev-sam', first.id, second.id],
+      ['dev-alex', second.id, null], ['dev-alex', null, first.id], ['dev-alex', first.id, null],
+    ])
+  })
+
+  test('milestone progress and saved filters follow live direct work, status changes, moves and deletion', async () => {
+    const { id } = await api.projects.create({ name: 'Delivery' })
+    const milestone = await api.projects.createMilestone(id, { name: 'Preview' })
+    const scope = { projectId: id, milestoneId: milestone.id }
+    const story = await api.issues.create({ ...scope, type: 'story', title: 'Preview', estimate: 'L' })
+    const work = { ...scope, type: 'task' as const, parentId: story.id, title: 'Build', estimate: 'M' as const }
+    const open = await api.issues.create(work)
+    const done = await api.issues.create({ ...work, statusId: (await statusNamed('Done')).id })
+    const canceled = await api.issues.create({ ...work, statusId: (await statusNamed('Canceled')).id })
+    const outside = await api.issues.create({ ...work, milestoneId: null })
+    const counts = { issueCount: 4, progress: { total: 2, completed: 1, points: { total: 6, completed: 3 } } }
+    expect((await api.projects.milestones(id))[0]).toMatchObject(counts)
+    expect(await api.projects.updateMilestone(id, milestone.id, { name: 'Test' })).toMatchObject(counts)
+    const filter = { project: [id], milestone: [milestone.id], type: ['task' as const] }
+    const view = await api.views.create({ name: 'Preview work', filter, shared: true })
+    await as('dev-sam')
+    const saved = (await api.views.list()).find((item) => item.id === view.id)!.filter
+    expect((await api.issues.list({ filter: saved, sort: 'number' })).items.map((item) => item.id)).toEqual([open.id, done.id, canceled.id])
+    expect(await api.issues.groups('story', saved)).toMatchObject([{ key: story.id, count: 3, progress: counts.progress }])
+    await api.issues.update(open.id, { milestoneId: null })
+    await api.issues.update(outside.id, { milestoneId: milestone.id, statusId: done.statusId })
+    expect((await api.issues.list({ filter: saved, sort: 'number' })).items.map((item) => item.id)).toEqual([done.id, canceled.id, outside.id])
+    expect((await api.issues.list({ filter: { ...filter, milestone: ['none'] } })).items.map((item) => item.id)).toEqual([open.id])
+    expect((await api.issues.list({ filter: { ...filter, milestone: ['none', milestone.id] } })).items).toHaveLength(4)
+    expect((await api.projects.milestones(id))[0]!.progress).toEqual({ total: 2, completed: 2, points: { total: 6, completed: 6 } })
+    const path = `/projects/${id}/milestones/${milestone.id}`
+    expect((await call('DELETE', path)).status).toBe(409)
+    await as('dev-alex', 'Admin')
+    for (const issue of [story, done, outside]) await api.issues.remove(issue.id)
+    expect((await api.projects.milestones(id))[0]).toMatchObject({ issueCount: 1, progress: { total: 0 } })
+    expect((await call('DELETE', path)).status).toBe(409)
+    await api.issues.remove(canceled.id)
+    await as('dev-sam')
+    await api.projects.removeMilestone(id, milestone.id)
+    expect(await api.projects.milestones(id)).toEqual([])
+    expect((await api.issues.list({ filter: saved })).items).toEqual([])
+  })
+
+  test('invalid milestone filters never broaden lists, groups or saved queues', async () => {
+    for (const milestone of ['none', null, ['bad'], ['none', 1], ['Z'.repeat(26)]]) {
+      const filter = { milestone }
+      const expected = { status: 400, body: { error: 'invalid', issues: [{ path: 'filter.milestone' }] } }
+      expect(await call('GET', `/issues${filterQuery(filter)}`)).toMatchObject(expected)
+      expect(await call('GET', `/issue-groups${filterQuery(filter, '&groupBy=status')}`)).toMatchObject(expected)
+      expect(await call('POST', '/views', { name: 'Queue', filter })).toMatchObject(expected)
+    }
   })
 })
 

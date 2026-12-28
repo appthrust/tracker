@@ -246,7 +246,7 @@ returns 409; archive it to keep history.
 
 ```ts
 type ProjectHealth = 'on_track' | 'at_risk' | 'off_track'
-type ProjectUpdate = { id: string; projectId: string; author: Person; health: ProjectHealth; body: string; createdAt: string }
+type ProjectUpdate = { id: string; projectId: string; author: Actor; health: ProjectHealth; body: string; createdAt: string }
 type Milestone = { id: string; projectId: string; name: string; description: string; targetDate: string | null; progress: Progress; issueCount: number }
 ```
 
@@ -270,6 +270,7 @@ their original definitions. The same projection serves list, detail and writes.
 type Project = {
   id: string; name: string /* 1–60, unique per workspace */; description: string /* ≤ 4096 bytes */
   outcome: string; targetDate: string | null; phase: 'planned' | 'active' | 'completed' | null
+  lead: Person | null; teamIds: string[]; health: ProjectHealth | null; lastUpdateAt: string | null
   progress: Progress
   color: string /* same palette as Label */; archived: boolean
   issueCount: number /* not deleted */; openIssueCount: number /* status category not completed/canceled */
@@ -289,10 +290,10 @@ Changes to existing shapes:
 | Method & path | Body → Response | Authz |
 | --- | --- | --- |
 | `GET /projects?includeArchived=true` | → `{ items: Project[] }` ordered by name; archived omitted unless requested | any |
-| `POST /projects` | `{ name, description?, color?, outcome?, targetDate?, phase? }` → `Project` 201; duplicate name → 409 | any |
+| `POST /projects` | `{ name, description?, color?, outcome?, targetDate?, phase?, leadSub?, teamIds? }` → `Project` 201; duplicate name → 409 | any |
 | `GET /projects/{id}` | → `Project` | any |
-| `PATCH /projects/{id}` | `{ name?, description?, color?, archived?, outcome?, targetDate?, phase? }` → `Project` | any; `archived` Admin |
-| `DELETE /projects/{id}` | 204; 409 `conflict` when any (non-deleted) issue references it — archive instead | Admin |
+| `PATCH /projects/{id}` | `{ name?, description?, color?, archived?, outcome?, targetDate?, phase?, leadSub?, teamIds? }` → `Project` | any; `archived` Admin |
+| `DELETE /projects/{id}` | 204; 409 `conflict` when any (non-deleted) issue, milestone or report references it — archive instead | Admin |
 
 Fixture addition (dev seed and SPA mock): 3 projects `Dashboard` (blue),
 `Platform API` (purple), `Builder Console` (orange); roughly two thirds of the

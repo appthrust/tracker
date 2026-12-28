@@ -4,8 +4,10 @@
 // everyone else sees them read-only with a note on who can change them.
 // Projects are open to everyone (add, rename, describe, recolor); archiving
 // and deleting stay with Admins.
+import { useQuery } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, ArrowDown, ArrowRight, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
+import { milestonesQuery } from '../../api/project-delivery'
 import { useLabelMutations, useProjectMutations, useStatusMutations, useUpdateWorkspace } from '../../api/queries'
 import type { Label, LabelColor, Project, SprintLength, Status, StatusCategory } from '../../api/tracker'
 import { useText } from '../../i18n'
@@ -347,6 +349,9 @@ function ProjectSettings() {
   const { projects, me } = useReference()
   const { create, update, remove } = useProjectMutations()
   const [deleting, setDeleting] = useState<Project | null>(null)
+  // Only check the one candidate. Do not request every project's milestones on the settings page.
+  const milestones = useQuery(milestonesQuery(deleting?.id))
+  const hasMilestones = Boolean(milestones.data?.length)
   const error = create.error ?? update.error
   const active = projects.filter((project) => !project.archived)
   const archived = projects.filter((project) => project.archived)
@@ -382,12 +387,16 @@ function ProjectSettings() {
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
         title={t('tracker.settings.deleteProjectTitle', { name: deleting?.name ?? '' })}
-        body={t('tracker.settings.deleteProjectBody')}
-        confirmLabel={t('tracker.issue.delete')}
-        tone="danger"
-        pending={remove.isPending}
-        error={remove.error}
-        onConfirm={() => deleting && remove.mutate(deleting.id, { onSuccess: () => setDeleting(null) })}
+        body={t(hasMilestones ? 'tracker.settings.deleteReportedProject' : 'tracker.settings.deleteProjectBody')}
+        confirmLabel={t(hasMilestones ? 'tracker.common.close' : milestones.isError ? 'tracker.common.retry' : 'tracker.issue.delete')}
+        tone={hasMilestones || milestones.isError ? 'primary' : 'danger'}
+        pending={remove.isPending || milestones.isLoading}
+        error={remove.error ?? milestones.error}
+        onConfirm={() => {
+          if (hasMilestones) return setDeleting(null)
+          if (milestones.isError) return void milestones.refetch()
+          if (deleting && milestones.isSuccess) remove.mutate(deleting.id, { onSuccess: () => setDeleting(null) })
+        }}
       />
     </div>
   )
@@ -398,8 +407,8 @@ function ProjectRow({ project, onUpdate, onDelete }: { project: Project; onUpdat
   const { t } = useText()
   const { me } = useReference()
   const blockedId = useId()
-  const inUse = project.issueCount > 0
-  const blockedText = t('tracker.settings.deleteProjectBlocked', { name: project.name, count: project.issueCount })
+  const inUse = project.issueCount > 0 || Boolean(project.lastUpdateAt)
+  const blockedText = project.lastUpdateAt ? t('tracker.settings.deleteReportedProject') : t('tracker.settings.deleteProjectBlocked', { name: project.name, count: project.issueCount })
   return (
     <li className="px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">

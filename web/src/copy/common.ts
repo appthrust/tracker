@@ -14,6 +14,8 @@ export const commonMessages = defineDashboardMessages({
   'tracker.team.unknown': { defaultMessage: 'Unknown team', translations: { ja: '不明なチーム' } },
   'tracker.nav.teamWork': { defaultMessage: 'My teams', translations: { ja: '参加中のチーム' } },
   'tracker.nav.changeTeam': { defaultMessage: 'Set responsible team…', translations: { ja: '担当チームを指定…' } },
+  'tracker.nav.changeMilestone': { defaultMessage: 'Set project milestone…', translations: { ja: 'マイルストーンを指定…' } },
+  'tracker.nav.milestoneError': { defaultMessage: 'Could not load milestones. Try again', translations: { ja: 'マイルストーンを取得できませんでした。再試行' } },
   'tracker.projectNav.overview': { defaultMessage: 'Project overview', translations: { ja: '概要' } },
   'tracker.projectNav.label': { defaultMessage: 'Navigate {name}', translations: { ja: '{name} のメニュー' } },
   'tracker.nav.issues': { defaultMessage: 'All issues', translations: { ja: 'すべての課題' } },

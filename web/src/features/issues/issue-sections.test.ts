@@ -9,7 +9,7 @@ const now = '2026-10-01T00:00:00.000Z'
 const issue = (number: number, statusId = 'todo'): IssueSummary => ({
   id: `i${number}`, identifier: `APT-${number}`, number, title: `Issue ${number}`, type: 'task', priority: 'none', statusId,
   assignee: null, reporter: { sub: 'alex', name: 'Alex', kind: 'person' }, delegator: null, activeRun: null, openRequestCount: 0,
-  labelIds: [], projectId: null, teamId: null, parent: null, epic: null, story: null, progress: null, estimate: null, sprint: null,
+  labelIds: [], projectId: null, teamId: null, milestoneId: null, parent: null, epic: null, story: null, progress: null, estimate: null, sprint: null,
   dueOn: null, report: null, commentCount: 0, attachmentCount: 0, createdAt: now, updatedAt: now, completedAt: null,
 })
 const epic = (number: number, count: number): IssueGroupSummary => ({

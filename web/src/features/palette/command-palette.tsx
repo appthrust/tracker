@@ -9,9 +9,10 @@
 // back, Escape closes.
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChevronLeft, Circle, CircleDashed, Columns3, FolderKanban, Hand, House, Inbox, Languages, List, Plus, Ruler, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Users, Zap } from 'lucide-react'
+import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChevronLeft, Circle, CircleDashed, Columns3, Diamond, FolderKanban, Hand, House, Inbox, Languages, List, Plus, Ruler, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Users, Zap } from 'lucide-react'
 import { Dialog as RDialog } from 'radix-ui'
 import { useEffect, useId, useState, type ReactNode } from 'react'
+import { milestonesQuery } from '../../api/project-delivery'
 import { epicsQuery, issueSearchQuery, storiesQuery, useProjectMutations, useUpdateIssues } from '../../api/queries'
 import type { Actor, IssueSummary, Person, UpdateIssueInput } from '../../api/tracker'
 import { setLanguage, useText } from '../../i18n'
@@ -25,9 +26,9 @@ import { nextProjectColor, ProjectSwatch } from '../issues/projects'
 import { useReference } from '../issues/use-reference'
 import { ColorDot, PriorityIcon, StatusIcon, TypeIcon } from '../issues/visuals'
 import { SprintIcon } from '../sprints/sprint-ui'
-import { commandTargets, setUi, uiStore, useUi } from '../ui-state'
+import { commandTargets, setUi, sharedProjectId, uiStore, useUi } from '../ui-state'
 
-type Page = 'root' | 'status' | 'priority' | 'assignee' | 'labels' | 'project' | 'team' | 'epic' | 'story' | 'estimate' | 'sprint'
+type Page = 'root' | 'status' | 'priority' | 'assignee' | 'labels' | 'project' | 'team' | 'epic' | 'story' | 'estimate' | 'sprint' | 'milestone'
 type Command = { id: string; group: string; label: string; icon?: ReactNode; hint?: string; checked?: boolean; detail?: string; run: () => 'close' | 'stay' }
 
 export function CommandPalette() {
@@ -54,6 +55,8 @@ function Palette() {
   const epics = useQuery({ ...epicsQuery, enabled: page === 'epic' })
   const stories = useQuery({ ...storiesQuery, enabled: page === 'story' })
   const sprintChoices = useSprintOptions(current, page === 'sprint')
+  const projectId = sharedProjectId(current)
+  const milestones = useQuery(milestonesQuery(page === 'milestone' ? projectId : null))
   const bundle = useBundling()
 
   const close = () => setUi({ palette: false, paletteStart: 'root' })
@@ -204,6 +207,26 @@ function Palette() {
           ),
         }
       })
+    if (page === 'milestone') {
+      if (!projectId || current.length !== targetIds.length) return []
+      if (milestones.isError) {
+        return [{ id: 'milestone-retry', group: groupActions, label: t('tracker.nav.milestoneError'), run: () => { void milestones.refetch(); return 'stay' } }]
+      }
+      if (!milestones.data) return []
+      const choices = activeProjects.some((project) => project.id === projectId) ? milestones.data : []
+      return [...choices, null].map<Command>((stage) => {
+        const milestoneId = stage?.id ?? null
+        return {
+          id: `milestone-${milestoneId ?? 'none'}`,
+          group: t('tracker.milestone.label'),
+          label: stage?.name ?? t('tracker.milestone.none'),
+          detail: stage?.targetDate ?? undefined,
+          icon: stage ? <Diamond /> : <CircleDashed />,
+          checked: current.every((issue) => issue.milestoneId === milestoneId),
+          run: () => (apply({ milestoneId }), 'close'),
+        }
+      })
+    }
     if (page === 'team') {
       return [null, ...activeTeams].map((team) => {
         const teamId = team?.id ?? null
@@ -284,6 +307,7 @@ function Palette() {
         { id: 'act-estimate', group: groupActions, label: t('tracker.estimate.change'), icon: <Ruler />, hint: 'E', run: sub('estimate') },
         { id: 'act-sprint', group: groupActions, label: t('tracker.sprint.move'), icon: <SprintIcon />, run: sub('sprint') }
       )
+      if (projectId && current.length === targetIds.length) list.push({ id: 'act-milestone', group: groupActions, label: t('tracker.nav.changeMilestone'), icon: <Diamond />, hint: '⇧M', run: sub('milestone') })
       if (current.length === 1) list.push({ id: 'act-open', group: groupActions, label: t('tracker.palette.openIssue', { identifier: current[0]!.identifier }), icon: <ArrowRight />, run: go(paths.issue(current[0]!.identifier)) })
     }
     const nav = t('tracker.palette.groupNavigate')
@@ -403,7 +427,7 @@ function Palette() {
             className="block h-12 w-full border-b border-line px-4 text-[15px] text-stone-900 placeholder:text-stone-400 focus:outline-none"
           />
           <ul id={listId} role="listbox" aria-label={t('tracker.palette.title')} className="max-h-[50vh] overflow-y-auto p-1.5">
-            {visible.length === 0 ? <li className="px-3 py-6 text-center text-sm text-stone-500">{search.isFetching ? t('tracker.common.loading') : t('tracker.palette.empty')}</li> : null}
+            {visible.length === 0 ? <li className="px-3 py-6 text-center text-sm text-stone-500">{search.isFetching || milestones.isFetching ? t('tracker.common.loading') : t('tracker.palette.empty')}</li> : null}
             {visible.map((command, index) => (
               <li key={command.id} role="presentation">
                 {index === 0 || visible[index - 1]!.group !== command.group ? (

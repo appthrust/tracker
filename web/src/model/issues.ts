@@ -119,6 +119,7 @@ export function matchesFilter(issue: IssueSummary, filter: Filter, context: Filt
     if (filter.parent === 'none' ? issue.parent !== null : issue.parent?.id !== filter.parent) return false
   }
   if (!has(filter.team, issue.teamId ?? 'none')) return false
+  if (!has(filter.milestone, issue.milestoneId ?? 'none')) return false
   if (filter.project && filter.project.length > 0 && !filter.project.some((value) => (value === 'none' ? issue.projectId === null : issue.projectId === value))) return false
   if (filter.epic && filter.epic.length > 0 && !filter.epic.some((value) => (value === 'none' ? issue.epic === null : issue.epic?.id === value))) return false
   if (filter.story && filter.story.length > 0 && !filter.story.some((value) => (value === 'none' ? issue.story === null : issue.story?.id === value))) return false

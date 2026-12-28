@@ -178,6 +178,7 @@ describe('agent rules', () => {
       labelIds: [],
       projectId: null,
       teamId: null,
+      milestoneId: null,
       parent: null,
       epic: null,
       story: null,

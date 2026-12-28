@@ -1,6 +1,7 @@
 // Filter bar over a list or board. Every control maps to one API.md `Filter`
 // facet: text (`q`, focused by `/`), status/category, assignee, reporter,
 // priority, label, team and project (each shown once the workspace has any),
+// milestone (of the one project in the filter, or whatever a link still names),
 // epic and story (with "none"), sprint (the active one, any sprint, or the backlog;
 // hidden on a sprint's own page), agent work (one control for the assignee
 // kind, agent work in progress, open requests and the assigned agent), type,
@@ -8,14 +9,17 @@
 // Facets combine with AND, values within a facet with OR. Sort and the
 // grouping (none, by epic, story or sprint) sit on the right.
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownUp, BookMarked, Bot, CalendarDays, Circle, CircleDashed, FolderKanban, Globe, Hand, Layers, ListTree, LoaderCircle, MessageCircleQuestion, MonitorSmartphone, Rows3, Search, SignalHigh, Tag, Unplug, UserRound, UserRoundPen, UsersRound, X, Zap } from 'lucide-react'
+import { ArrowDownUp, BookMarked, Bot, CalendarDays, Circle, CircleDashed, Diamond, FolderKanban, Globe, Hand, Layers, ListTree, LoaderCircle, MessageCircleQuestion, MonitorSmartphone, Rows3, Search, SignalHigh, Tag, Unplug, UserRound, UserRoundPen, UsersRound, X, Zap } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { milestonesQuery } from '../../api/project-delivery'
 import { epicsQuery, sprintsQuery, storiesQuery } from '../../api/queries'
 import type { ActorKind, Filter, GroupBy, IssueSummary, IssueType, Priority, Sort, StatusCategory, Surface } from '../../api/tracker'
 import { useText } from '../../i18n'
 import { CATEGORIES, ENVIRONMENT_SUGGESTIONS, GROUP_BYS, isEmptyFilter, ISSUE_TYPES, NO_GROUP, PRIORITIES, SORTS, SURFACES } from '../../model/issues'
 import { BACKLOG } from '../../model/sprints'
 import { Avatar, cn, Kbd, Picker, type PickerOption } from '../../ui'
+import { milestoneOptions } from '../projects/milestone-picker'
+import { NO_MILESTONE, withProjects } from '../projects/milestone-rules'
 import { SprintIcon } from '../sprints/sprint-ui'
 import { NO_TEAM, teamOptions } from '../teams/team-picker'
 import { NO_PROJECT, ProjectSwatch } from './projects'
@@ -34,13 +38,47 @@ function FacetButton({ icon, label, count, ...rest }: { icon: ReactNode; label: 
   return (
     <button type="button" className={cn(FACET, count > 0 && FACET_ACTIVE)} {...rest}>
       {icon}
-      <span>{label}</span>
+      <span className="max-w-48 truncate">{label}</span>
       {count > 0 ? <span className="rounded bg-white/70 px-1 tabular-nums">{count}</span> : null}
     </button>
   )
 }
 
 const toggle = <T extends string>(values: readonly T[] | undefined, value: T): T[] => (values?.includes(value) ? values.filter((item) => item !== value) : [...(values ?? []), value])
+
+/**
+ * Milestones of the one project the filter names, once it has any. Values a
+ * link or saved view carries without them (no single project, or deleted) stay
+ * listed as unknown so they can be taken out.
+ */
+function MilestoneFacet({ filter, onFilter }: { filter: Filter; onFilter: (filter: Filter) => void }) {
+  const { t, locale } = useText()
+  const { projectById } = useReference()
+  const project = filter.project?.length === 1 && projectById.has(filter.project[0]!) ? filter.project[0]! : null
+  const { data: milestones = [], isLoading } = useQuery(milestonesQuery(project))
+  const selected = filter.milestone ?? []
+  if (milestones.length === 0 && selected.length === 0) return null
+  const options: PickerOption[] = [
+    ...milestoneOptions(milestones, locale),
+    ...selected
+      .filter((value) => value !== NO_MILESTONE && !milestones.some((milestone) => milestone.id === value))
+      .map((value) => ({ value, label: t(isLoading ? 'tracker.common.loading' : 'tracker.milestone.unknown'), icon: <Diamond className="text-stone-400" /> })),
+    { value: NO_MILESTONE, label: t('tracker.milestone.none'), icon: <CircleDashed className="text-stone-400" /> },
+  ]
+  const only = selected.length === 1 ? options.find((option) => option.value === selected[0]) : undefined
+  return (
+    <Picker
+      label={t('tracker.filter.milestone')}
+      options={options}
+      selected={selected}
+      multiple
+      onPick={(value) => onFilter({ ...filter, milestone: toggle(filter.milestone, value) })}
+      empty={t('tracker.milestone.noMatch')}
+    >
+      <FacetButton icon={<Diamond />} label={only?.label ?? t('tracker.milestone.label')} count={selected.length} />
+    </Picker>
+  )
+}
 
 export function FilterBar({
   filter,
@@ -256,12 +294,13 @@ export function FilterBar({
           options={projectOptions}
           selected={filter.project ?? []}
           multiple
-          onPick={(value) => onFilter({ ...filter, project: toggle(filter.project, value) })}
+          onPick={(value) => onFilter(withProjects(filter, toggle(filter.project, value)))}
           empty={t('tracker.project.noMatch')}
         >
           <FacetButton icon={<FolderKanban />} label={t('tracker.project.label')} count={filter.project?.length ?? 0} />
         </Picker>
       ) : null}
+      <MilestoneFacet filter={filter} onFilter={onFilter} />
       <Picker
         label={t('tracker.filter.epic')}
         options={groupOptions(epics.data?.items, t('tracker.group.noEpic'))}

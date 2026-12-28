@@ -8,11 +8,12 @@
 import { ChevronsUpDown, CircleDashed, Layers, Plus } from 'lucide-react'
 import { useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode, type Ref } from 'react'
 import { useProjectMutations } from '../../api/queries'
-import type { LabelColor, Project, ProjectPhase } from '../../api/tracker'
+import type { LabelColor, Person, Project, ProjectPhase } from '../../api/tracker'
 import type { MessageId } from '../../copy'
 import { useText, type Translate } from '../../i18n'
 import { PROJECT_DESCRIPTION_MAX_BYTES, PROJECT_NAME_MAX } from '../../model/issues'
 import { ActionError, Button, cn, Dialog, errorDetail, errorMessageId, Field, Picker, SelectInput, showToast, TextArea, TextInput, type PickerOption } from '../../ui'
+import { LeadField, ProjectTeamsField } from '../projects/ownership'
 import { PROJECT_OUTCOME_MAX_BYTES, PROJECT_PHASES, projectChanges, type ProjectSummary } from '../projects/project-rules'
 import { useReference } from './use-reference'
 import { COLOR_DOT, ColorSelect, LABEL_COLORS } from './visuals'
@@ -254,6 +255,8 @@ function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSu
   const [phase, setPhase] = useState<ProjectPhase | ''>(original?.phase ?? '')
   const [targetDate, setTargetDate] = useState(original?.targetDate ?? '')
   const [targetDateInvalid, setTargetDateInvalid] = useState(false)
+  const [lead, setLead] = useState<Person | null>(original?.lead ?? null)
+  const [teamIds, setTeamIds] = useState<readonly string[]>(original?.teamIds ?? [])
   const [description, setDescription] = useState(original?.description ?? '')
   const [color, setColor] = useState<LabelColor>(() => original?.color ?? nextProjectColor(projects))
   const [submitted, setSubmitted] = useState(false)
@@ -277,13 +280,22 @@ function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSu
     setTargetDateInvalid(dateInvalid)
     if (nameError || outcomeError || descriptionError || dateInvalid || mutation.isPending) return
     if (original) {
-      const input = projectChanges(original, { name, outcome, description, color, targetDate, phase })
+      const input = projectChanges(original, { name, outcome, description, color, targetDate, phase, leadSub: lead?.sub ?? null, teamIds })
       if (Object.keys(input).length === 0) return onOpenChange(false)
       update.mutate({ id: original.id, input }, { onSuccess: () => onOpenChange(false) })
       return
     }
     create.mutate(
-      { name: trimmed, color, description: description.trim() || undefined, outcome: outcome.trim() || undefined, targetDate: targetDate || undefined, phase: phase || undefined },
+      {
+        name: trimmed,
+        color,
+        description: description.trim() || undefined,
+        outcome: outcome.trim() || undefined,
+        targetDate: targetDate || undefined,
+        phase: phase || undefined,
+        leadSub: lead?.sub,
+        teamIds: teamIds.length > 0 ? [...teamIds] : undefined,
+      },
       {
         onSuccess: (project) => {
           onOpenChange(false)
@@ -342,6 +354,8 @@ function ProjectForm({ project, onOpenChange, onCreated }: { project?: ProjectSu
               }}
             />
           </Field>
+          <LeadField id={`${id}-lead`} value={lead} onChange={setLead} archived={Boolean(project?.archived)} />
+          <ProjectTeamsField id={`${id}-teams`} value={teamIds} onChange={setTeamIds} archived={Boolean(project?.archived)} />
         </div>
         <Field id={`${id}-description`} label={t('tracker.issue.description')} error={descriptionError}>
           <TextArea id={`${id}-description`} rows={3} value={description} invalid={Boolean(descriptionError)} onChange={(event) => setDescription(event.target.value)} />

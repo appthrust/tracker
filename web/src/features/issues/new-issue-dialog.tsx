@@ -1,5 +1,6 @@
 // "New issue" (C): type (epic, story or a work item, each with a line on what
-// it is for), project, parent (only what the hierarchy allows for that type),
+// it is for), project and one of its milestones (cleared when the project
+// changes), parent (only what the hierarchy allows for that type),
 // title, Markdown description, attachments, status, priority, estimate,
 // responsible team, assignee, sprint and labels. The project starts as the
 // list/board scope and the team as the team scope (or what the opener passes); an
@@ -21,6 +22,7 @@ import { ATTACHMENTS_PER_ISSUE, ISSUE_TYPES, PRIORITIES, reportProblems, TITLE_M
 import { SIZES } from '../../model/sprints'
 import { paths } from '../../routes/paths'
 import { ActionError, Button, buttonClasses, Dialog, Field, HrefLink, Kbd, Notice, SelectInput, TextArea, TextInput } from '../../ui'
+import { MilestoneField, useMilestoneChoice } from '../projects/milestone-picker'
 import { EMPTY_REPORT, ReportFields } from '../report/report-fields'
 import { TeamField } from '../teams/team-picker'
 import { MOD_KEY, setUi, uiStore, useUi, type NewIssueDefaults } from '../ui-state'
@@ -37,7 +39,7 @@ export function NewIssueDialog() {
   return defaults ? <NewIssueForm key={JSON.stringify(defaults)} defaults={defaults} /> : null
 }
 
-function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requestedProject, teamId: requestedTeam, type: initialType, parent: initialParent, sprintId: initialSprint } }: { defaults: NewIssueDefaults }) {
+function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requestedProject, teamId: requestedTeam, milestoneId: requestedMilestone, type: initialType, parent: initialParent, sprintId: initialSprint } }: { defaults: NewIssueDefaults }) {
   const { t, locale } = useText()
   const navigate = useNavigate()
   const { statuses, labels, activeProjects, activeTeams } = useReference()
@@ -60,6 +62,8 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
     const initial = requestedProject !== undefined ? requestedProject : uiStore.state.scope
     return initial && activeProjects.some((project) => project.id === initial) ? initial : null
   })
+  const [chosenMilestone, setChosenMilestone] = useState(() => requestedMilestone ?? (uiStore.state.scope === projectId ? uiStore.state.milestoneScope : undefined) ?? null)
+  const milestoneId = useMilestoneChoice(projectId, chosenMilestone)
   // Likewise the opener's team, else the team scope. Checked on every render: teams may load after the dialog opens, or be archived meanwhile.
   const [chosenTeam, setChosenTeam] = useState(() => (requestedTeam !== undefined ? requestedTeam : uiStore.state.teamScope))
   const teamId = activeTeams.find((team) => team.id === chosenTeam)?.id ?? null
@@ -105,6 +109,7 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
           labelIds: labelIds.length > 0 ? labelIds : undefined,
           parentId: parent?.id,
           projectId: projectId ?? undefined,
+          milestoneId: milestoneId ?? undefined,
           teamId: teamId ?? undefined,
           estimate: type !== 'epic' && estimate ? estimate : undefined,
           sprintId: type !== 'epic' && sprintId ? sprintId : undefined,
@@ -188,9 +193,20 @@ function NewIssueForm({ defaults: { statusId: initialStatus, projectId: requeste
             </SelectInput>
           </Field>
           <Field id="new-issue-project" label={t('tracker.project.label')}>
-            <ProjectField id="new-issue-project" value={projectId} onChange={setProjectId} />
+            <ProjectField
+              id="new-issue-project"
+              value={projectId}
+              onChange={(next) => {
+                setProjectId(next)
+                // A milestone belongs to its project.
+                if (next !== projectId) setChosenMilestone(null)
+              }}
+            />
           </Field>
-          <Field id="new-issue-parent" label={parentLabel(t, type)} error={parentProblem} hint={type === 'epic' ? t('tracker.parent.epicTop') : undefined}>
+          <Field id="new-issue-milestone" label={t('tracker.milestone.label')} hint={projectId ? undefined : t('tracker.milestone.needsProject')}>
+            <MilestoneField id="new-issue-milestone" projectId={projectId} value={milestoneId} onChange={setChosenMilestone} />
+          </Field>
+          <Field id="new-issue-parent" label={parentLabel(t, type)} error={parentProblem} hint={type === 'epic' ? t('tracker.parent.epicTop') : undefined} className="sm:col-span-2">
             <ParentField id="new-issue-parent" childType={type} value={type === 'epic' ? null : parent} onChange={setParent} />
           </Field>
         </div>

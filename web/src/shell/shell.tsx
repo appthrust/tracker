@@ -22,7 +22,7 @@ import { NewIssueDialog } from '../features/issues/new-issue-dialog'
 import { CreateProjectDialog, ProjectSwatch } from '../features/issues/projects'
 import { CommandPalette } from '../features/palette/command-palette'
 import { SprintIcon } from '../features/sprints/sprint-ui'
-import { commandTargets, insideOverlay, isPlainShortcut, isTypingTarget, MOD_KEY, setUi, uiStore, useUi } from '../features/ui-state'
+import { commandTargets, insideOverlay, isPlainShortcut, isTypingTarget, MOD_KEY, setUi, sharedProjectId, uiStore, useUi } from '../features/ui-state'
 import { setLanguage, useText } from '../i18n'
 import { listHref, paths } from '../routes/paths'
 import { Avatar, cn, HrefLink, Kbd, Toaster } from '../ui'
@@ -55,6 +55,11 @@ function useGlobalKeys() {
         return
       }
       if (!isPlainShortcut(event)) return
+      if (event.shiftKey && event.key.toLowerCase() === 'm' && sharedProjectId(commandTargets(uiStore.state))) {
+        event.preventDefault()
+        setUi({ palette: true, paletteStart: 'milestone' })
+        return
+      }
       // Letters are plain keys only; `/` may need Shift on some layouts.
       const key = event.shiftKey ? '' : event.key.toLowerCase()
       if (key === 'i' && Date.now() - pendingG < SEQUENCE_MS) {

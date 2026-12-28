@@ -204,6 +204,11 @@ not a prerequisite.
 - `/projects` and `/projects/<id>` show outcomes and work progress. The
   overview links to themes, user goals, work items and saved perspectives.
   Saving a view never changes issue membership.
+  The project lead is one person; participating teams work toward the
+  same outcome without inheriting issue assignments. Milestones track
+  dated deliverables within one project. Use `Shift+M` to assign selected
+  issues in the same project. Posting a health update shares the author's
+  assessment and keeps earlier reports available in the project history.
 - `/teams` and `/teams/<id>` show shared queues and self-service membership.
   Members join from a link with their existing workspace access. A team
   assignment does not change the personal assignee, project or access.

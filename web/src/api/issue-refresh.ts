@@ -57,8 +57,8 @@ export type IssueChange = {
 function member(filter: Filter, issue: IssueSummary, me: string | undefined, unknownStatus?: boolean) {
   // Prune by the scopes known from a summary and the event's IssueRef.
   // Assignment, search and other mutable facets may admit unseen rows.
-  const { project, team, epic, story, sprint, type, parent, reporter, status } = filter
-  return matchesFilter(issue, { project, team, epic, story, sprint, type, parent, reporter: me ? reporter : undefined, status: unknownStatus ? undefined : status }, {
+  const { project, team, milestone, epic, story, sprint, type, parent, reporter, status } = filter
+  return matchesFilter(issue, { project, team, milestone, epic, story, sprint, type, parent, reporter: me ? reporter : undefined, status: unknownStatus ? undefined : status }, {
     me: me ?? '', statuses: [], activeSprintId: issue.sprint?.state === 'active' ? issue.sprint.id : null,
   })
 }
@@ -124,7 +124,7 @@ const CHANGE_LIMIT = 8
 function changesScope(event: TrackerEvent) {
   if (event.type !== 'issue.updated') return false
   const fields = (event.data as { fields?: unknown } | null)?.fields
-  return !Array.isArray(fields) || fields.some((field) => ['type', 'parent', 'project', 'team', 'sprint'].includes(field))
+  return !Array.isArray(fields) || fields.some((field) => ['type', 'parent', 'project', 'team', 'milestone', 'sprint'].includes(field))
 }
 
 async function readChange(client: QueryClient, id: string, events: TrackerEvent[]): Promise<IssueChange> {

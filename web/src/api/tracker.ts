@@ -134,7 +134,7 @@ export type UpdateTeamInput = Partial<CreateTeamInput> & { archived?: boolean }
 
 export type ProjectPhase = 'planned' | 'active' | 'completed'
 export type ProjectHealth = 'on_track' | 'at_risk' | 'off_track'
-export type ProjectUpdate = { id: string; projectId: string; author: Person; health: ProjectHealth; body: string; createdAt: string }
+export type ProjectUpdate = { id: string; projectId: string; author: Actor; health: ProjectHealth; body: string; createdAt: string }
 export type ProjectUpdatePage = { items: ProjectUpdate[]; nextCursor: string | null }
 export type CreateProjectUpdate = Pick<ProjectUpdate, 'health' | 'body'>
 export type Milestone = { id: string; projectId: string; name: string; description: string; targetDate: string | null; progress: Progress; issueCount: number }

@@ -94,6 +94,10 @@ func TestProjectDeliveryAndScopedProgress(t *testing.T) {
 	require.JSONEq(t, `""`, string(other["outcome"]))
 	require.JSONEq(t, `null`, string(other["targetDate"]))
 	require.JSONEq(t, `null`, string(other["phase"]))
+	require.JSONEq(t, `null`, string(other["lead"]))
+	require.JSONEq(t, `[]`, string(other["teamIds"]))
+	require.JSONEq(t, `null`, string(other["health"]))
+	require.JSONEq(t, `null`, string(other["lastUpdateAt"]))
 	require.JSONEq(t, `{"total":0,"completed":0,"points":{"total":0,"completed":0}}`, string(other["progress"]))
 	var otherID string
 	require.NoError(t, json.Unmarshal(other["id"], &otherID))
@@ -152,6 +156,10 @@ func TestProjectRequestValidation(t *testing.T) {
 		{"outcome": strings.Repeat("あ", 342)}, {"outcome": nil}, {"outcome": "text\x00"},
 		{"targetDate": ""}, {"targetDate": "0000-01-01"}, {"targetDate": "2026-02-29"}, {"targetDate": 20260101},
 		{"phase": ""}, {"phase": "archived"}, {"phase": false}, {"progress": map[string]any{}},
+		{"lead": map[string]string{"sub": "viewer"}}, {"leadName": "Spoof"}, {"leadSub": 42}, {"leadSub": ""},
+		{"leadSub": " "}, {"leadSub": "person\x00"}, {"leadSub": strings.Repeat("x", 4097)}, {"leadSub": "agent:unknown"},
+		{"teamIds": nil}, {"teamIds": "none"}, {"teamIds": []any{nil}}, {"teamIds": []string{"none"}},
+		{"health": "on_track"}, {"lastUpdateAt": "2026-01-01T00:00:00Z"},
 		{"color": "unknown"}, {"color": ""}, {"color": nil}, {"unknown": true},
 	} {
 		call[any](h, "viewer", "PATCH", "/projects/"+project.ID, input, 400)

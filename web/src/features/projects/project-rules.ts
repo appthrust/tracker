@@ -1,20 +1,40 @@
 // Pure project rules shared by the portfolio, the project page and the
-// create/edit form: phases, the portfolio's order and filters, which saved
-// views belong to a project, and what an edit actually changed.
-import type { LabelColor, Progress, Project, ProjectPhase, UpdateProjectInput, View } from '../../api/tracker'
+// create/edit form: phases, health, the portfolio's order and filters, which
+// saved views and teams belong to a project, and what an edit actually changed.
+import type { LabelColor, Progress, Project, ProjectHealth, ProjectPhase, UpdateProjectInput, View } from '../../api/tracker'
 
 export const PROJECT_OUTCOME_MAX_BYTES = 1024
+export const PROJECT_UPDATE_MAX_BYTES = 8192
+export const PROJECT_TEAMS_MAX = 50
+export const PROJECT_HEALTHS: readonly ProjectHealth[] = ['on_track', 'at_risk', 'off_track']
 export const PROJECT_PHASES: readonly ProjectPhase[] = ['planned', 'active', 'completed']
 /** `none`: nobody has set a phase; `all`: no phase filter. */
 export type PhaseFilter = ProjectPhase | 'none' | 'all'
 export const PHASE_FILTERS: readonly PhaseFilter[] = ['all', 'active', 'planned', 'completed', 'none']
+/** `none`: no report yet; `all`: no health filter. */
+export type HealthFilter = ProjectHealth | 'none' | 'all'
+/** `team` is a team id, `none` for projects without teams, or `all`. */
+export type ProjectFilter = { phase: PhaseFilter; team: string; health: HealthFilter; query: string }
+export const NO_PROJECT_FILTER: ProjectFilter = { phase: 'all', team: 'all', health: 'all', query: '' }
 
 /** A project as these pages read it; `progress` null = the server did not report it, which is not the same as no work. */
 export type ProjectSummary = Omit<Project, 'progress'> & { progress: Progress | null }
 
+type DeliveryField = 'outcome' | 'targetDate' | 'phase' | 'progress' | 'lead' | 'teamIds' | 'health' | 'lastUpdateAt'
+
 /** The one place that accepts projects from a server without the delivery fields (an older release still running during a rollout). */
-export function readProjects(projects: readonly (Omit<Project, 'outcome' | 'targetDate' | 'phase' | 'progress'> & Partial<Project>)[]): ProjectSummary[] {
-  return projects.map((project) => ({ ...project, outcome: project.outcome ?? '', targetDate: project.targetDate ?? null, phase: project.phase ?? null, progress: project.progress ?? null }))
+export function readProjects(projects: readonly (Omit<Project, DeliveryField> & Partial<Project>)[]): ProjectSummary[] {
+  return projects.map((project) => ({
+    ...project,
+    outcome: project.outcome ?? '',
+    targetDate: project.targetDate ?? null,
+    phase: project.phase ?? null,
+    progress: project.progress ?? null,
+    lead: project.lead ?? null,
+    teamIds: project.teamIds ?? [],
+    health: project.health ?? null,
+    lastUpdateAt: project.lastUpdateAt ?? null,
+  }))
 }
 
 const PHASE_ORDER: readonly PhaseFilter[] = ['active', 'planned', 'none', 'completed']
@@ -28,10 +48,22 @@ export function orderProjects(projects: readonly ProjectSummary[]): ProjectSumma
   return [...projects].sort((a, b) => phaseRank(a) - phaseRank(b) || (target(a) < target(b) ? -1 : target(a) > target(b) ? 1 : 0) || a.name.localeCompare(b.name))
 }
 
-export function matchesProject(project: ProjectSummary, phase: PhaseFilter, query: string): boolean {
+export function matchesProject(project: ProjectSummary, { phase, team, health, query }: ProjectFilter): boolean {
   if (phase !== 'all' && (project.phase ?? 'none') !== phase) return false
+  if (health !== 'all' && (project.health ?? 'none') !== health) return false
+  if (team !== 'all' && !(team === 'none' ? project.teamIds.length === 0 : project.teamIds.includes(team))) return false
   const needle = query.trim().toLowerCase()
-  return !needle || [project.name, project.outcome, project.description].some((text) => text.toLowerCase().includes(needle))
+  return !needle || [project.name, project.outcome, project.description, project.lead?.name ?? ''].some((text) => text.toLowerCase().includes(needle))
+}
+
+/** The projects a team takes part in, in portfolio order with archived ones last. */
+export function teamProjects(projects: readonly ProjectSummary[], teamId: string): ProjectSummary[] {
+  return orderProjects(projects.filter((project) => project.teamIds.includes(teamId))).sort((a, b) => Number(a.archived) - Number(b.archived))
+}
+
+/** The project names a newer report than the newest one loaded (`head`, null when none is). */
+export function isHistoryBehind(head: string | null, lastUpdateAt: string | null): boolean {
+  return lastUpdateAt !== null && (head === null || Date.parse(lastUpdateAt) > Date.parse(head))
 }
 
 /** Views filtered to exactly this project; one that spans several projects belongs to none of them. */
@@ -45,7 +77,7 @@ export function isPastTarget(project: ProjectSummary, today: string): boolean {
 }
 
 /** Form values; an empty `targetDate` or `phase` means "not set". */
-export type ProjectDraft = { name: string; outcome: string; description: string; color: LabelColor; targetDate: string; phase: ProjectPhase | '' }
+export type ProjectDraft = { name: string; outcome: string; description: string; color: LabelColor; targetDate: string; phase: ProjectPhase | ''; leadSub: string | null; teamIds: readonly string[] }
 
 /** Only the fields the person changed from `original`, the project as the form opened with it. */
 export function projectChanges(original: ProjectSummary, draft: ProjectDraft): UpdateProjectInput {
@@ -59,5 +91,8 @@ export function projectChanges(original: ProjectSummary, draft: ProjectDraft): U
   if (targetDate !== original.targetDate) input.targetDate = targetDate
   const phase = draft.phase || null
   if (phase !== original.phase) input.phase = phase
+  if (draft.leadSub !== (original.lead?.sub ?? null)) input.leadSub = draft.leadSub
+  // A set: picking a team again after removing it is no change.
+  if (draft.teamIds.length !== original.teamIds.length || draft.teamIds.some((teamId) => !original.teamIds.includes(teamId))) input.teamIds = [...draft.teamIds]
   return input
 }

@@ -1,6 +1,7 @@
 // `/report`: the bug report form. Creates a `type=bug` issue with the
-// AppThrust report fields (and a project and a responsible team, starting as
-// the list/board scope and the team scope), uploads the pasted/dropped
+// AppThrust report fields (and a project, one of its milestones and a
+// responsible team; the project and team start as the list/board scope and
+// the team scope), uploads the pasted/dropped
 // screenshots to it, and lands on the new issue with a toast linking to
 // "Reported by me" (`/reported`). `?version=` (from a link on a release page)
 // prefills the version.
@@ -16,6 +17,7 @@ import { ActionError, Button, cn, Field, HrefLink, Kbd, Notice, SelectInput, sho
 import { ChooseFilesButton, PendingPreviews, PendingRefusals, usePendingAttachments } from '../issues/pending-attachments'
 import { ProjectField } from '../issues/projects'
 import { useReference } from '../issues/use-reference'
+import { MilestoneField, useMilestoneChoice } from '../projects/milestone-picker'
 import { TeamField } from '../teams/team-picker'
 import { MOD_KEY, uiStore } from '../ui-state'
 import { EMPTY_REPORT, ReportFields, type ReportProblems } from './report-fields'
@@ -30,6 +32,8 @@ export function ReportPage({ version }: { version?: string }) {
   const [priority, setPriority] = useState<Priority>('medium')
   const { activeProjects, activeTeams } = useReference()
   const [projectId, setProjectId] = useState<string | null>(() => activeProjects.find((project) => project.id === uiStore.state.scope)?.id ?? null)
+  const [chosenMilestone, setChosenMilestone] = useState<string | null>(null)
+  const milestoneId = useMilestoneChoice(projectId, chosenMilestone)
   // Checked on every render: teams may load after the form opens, or be archived meanwhile.
   const [chosenTeam, setChosenTeam] = useState(() => uiStore.state.teamScope)
   const teamId = activeTeams.find((team) => team.id === chosenTeam)?.id ?? null
@@ -46,7 +50,7 @@ export function ReportPage({ version }: { version?: string }) {
     event?.preventDefault()
     setSubmitted(true)
     if (Object.keys(all).length > 0 || create.isPending || shots.uploading) return
-    const issue = await create.mutateAsync({ title: title.trim(), type: 'bug', priority, report: toReport(draft), projectId: projectId ?? undefined, teamId: teamId ?? undefined }).catch(() => undefined)
+    const issue = await create.mutateAsync({ title: title.trim(), type: 'bug', priority, report: toReport(draft), projectId: projectId ?? undefined, milestoneId: milestoneId ?? undefined, teamId: teamId ?? undefined }).catch(() => undefined)
     if (!issue) return
     const failed = await shots.upload(issue.id)
     if (failed.length > 0) return setUploadFailure({ identifier: issue.identifier, failed })
@@ -109,9 +113,20 @@ export function ReportPage({ version }: { version?: string }) {
             <TextInput id={`${id}-title`} autoFocus value={title} invalid={submitted && Boolean(titleProblem)} onChange={(event) => setTitle(event.target.value)} placeholder={t('tracker.report.titlePlaceholder')} />
           </Field>
           <ReportFields draft={draft} onChange={setDraft} problems={shown} />
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field id={`${id}-project`} label={t('tracker.project.label')}>
-              <ProjectField id={`${id}-project`} value={projectId} onChange={setProjectId} />
+              <ProjectField
+                id={`${id}-project`}
+                value={projectId}
+                onChange={(next) => {
+                  setProjectId(next)
+                  // A milestone belongs to its project.
+                  if (next !== projectId) setChosenMilestone(null)
+                }}
+              />
+            </Field>
+            <Field id={`${id}-milestone`} label={t('tracker.milestone.label')} hint={projectId ? undefined : t('tracker.milestone.needsProject')}>
+              <MilestoneField id={`${id}-milestone`} projectId={projectId} value={milestoneId} onChange={setChosenMilestone} />
             </Field>
             <Field id={`${id}-team`} label={t('tracker.team.label')}>
               <TeamField id={`${id}-team`} value={teamId} onChange={setChosenTeam} />

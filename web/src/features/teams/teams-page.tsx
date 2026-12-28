@@ -1,6 +1,7 @@
 // `/teams`: every team in the workspace, archived ones apart, with search,
 // joining and "New team". `/teams/<id>`: a team's space — its work across
-// projects first, then its members and the link to share. A team says who
+// projects first, then the projects that name it as taking part (not those
+// its issues happen to be in), its members and the link to share. A team says who
 // takes care of work and never who may see it, so both pages show the same to
 // everyone; only its creator and Admins edit, archive or restore it. While a
 // team's page is open it is the shell's team scope (new issues get the team)
@@ -8,20 +9,26 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Archive, ArchiveRestore, ChevronLeft, CircleDot, Pencil, Plus, Search, UsersRound } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { projectsQuery } from '../../api/queries'
 import { teamsQuery, useTeamMutations } from '../../api/teams'
 import type { Team } from '../../api/tracker'
 import { useText } from '../../i18n'
 import { paths } from '../../routes/paths'
 import { ActionError, Badge, Button, cn, ConfirmDialog, EmptyState, HrefLink, LinkButton, Loading, LoadFailed, Notice, PageHeader, Section, showToast, TextInput, useDocumentTitle } from '../../ui'
 import { FILTER_INPUT_ID } from '../issues/filter-bar'
+import { ProjectSwatch } from '../issues/projects'
 import { useReference } from '../issues/use-reference'
+import { readProjects, teamProjects } from '../projects/project-rules'
+import { HealthSummary } from '../projects/project-updates'
 import { setUi } from '../ui-state'
 import { TeamFormDialog } from './team-form'
 import { MembershipButton, ShareTeam, TeamMembers, useTeamActionFailed } from './team-membership'
 import { TeamWork } from './team-work'
 
 const HEADER = 'flex h-12 shrink-0 items-center gap-2 border-b border-line bg-white px-4 sm:px-6'
+/** Participating projects listed before "Show all". */
+const PROJECT_ROWS = 8
 
 export function TeamsPage() {
   const { t } = useText()
@@ -224,12 +231,64 @@ function TeamSpace({ team }: { team: Team }) {
       <div className="grid gap-x-10 gap-y-10 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <TeamWork team={team} />
         <aside aria-label={t('tracker.team.label')} className="min-w-0 space-y-8 border-t border-line pt-6 lg:border-t-0 lg:pt-0">
+          <TeamProjects team={team} />
           <TeamMembers team={team} />
           {/* The link invites people to join, which an archived team does not allow. */}
           {team.archived ? null : <ShareTeam team={team} />}
         </aside>
       </div>
     </>
+  )
+}
+
+function TeamProjects({ team }: { team: Team }) {
+  const { t } = useText()
+  const query = useQuery({ ...projectsQuery, select: readProjects })
+  const [showAll, setShowAll] = useState(false)
+  const headingId = useId()
+  const listId = useId()
+  const projects = query.data ? teamProjects(query.data, team.id) : undefined
+  return (
+    <section aria-labelledby={headingId}>
+      <h2 id={headingId} className="mb-2 flex items-baseline gap-2 text-sm font-semibold text-stone-900">
+        {t('tracker.project.ofTeam')}
+        {projects ? <span className="text-xs font-normal text-stone-500 tabular-nums">{projects.length}</span> : null}
+      </h2>
+      {query.isPending ? (
+        <Loading />
+      ) : !projects ? (
+        <LoadFailed error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <>
+          {projects.length === 0 ? (
+            <p className="text-[13px] text-stone-500">{t(team.archived ? 'tracker.project.ofTeamEmptyArchived' : 'tracker.project.ofTeamEmpty')}</p>
+          ) : (
+            <ul id={listId} className="-mx-2">
+              {(showAll ? projects : projects.slice(0, PROJECT_ROWS)).map((project) => (
+                <li key={project.id}>
+                  <HrefLink href={paths.project(project.id)} className="flex min-h-11 items-start gap-2 rounded-md px-2 py-1.5 text-[13px] text-stone-800 hover:bg-stone-100">
+                    <ProjectSwatch color={project.color} className="mt-1" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block break-words">{project.name}</span>
+                      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <HealthSummary project={project} />
+                        {project.archived ? <Badge>{t('tracker.project.archived')}</Badge> : null}
+                      </span>
+                    </span>
+                  </HrefLink>
+                </li>
+              ))}
+            </ul>
+          )}
+          {projects.length > PROJECT_ROWS ? (
+            <Button size="sm" tone="ghost" aria-expanded={showAll} aria-controls={listId} onClick={() => setShowAll(!showAll)} className="mt-1 -ml-2.5">
+              {showAll ? t('tracker.project.ofTeamFewer') : t('tracker.project.ofTeamAll', { count: projects.length })}
+            </Button>
+          ) : null}
+          {query.isError ? <ActionError error={query.error} className="mt-2" /> : null}
+        </>
+      )}
+    </section>
   )
 }
 

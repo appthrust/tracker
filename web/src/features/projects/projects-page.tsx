@@ -1,9 +1,10 @@
-// `/projects`: the portfolio — each project's outcome, phase, target date and
-// work-only progress, filtered by phase and words, with archived projects in
-// their own closed area. `/projects/<id>`: one project's outcome, facts,
+// `/projects`: the portfolio — each project's outcome, lead, teams, phase,
+// reported health, target date and work-only progress, filtered by phase,
+// team, health and words, with archived projects in their own closed area.
+// `/projects/<id>`: one project's outcome, facts, latest update, milestones,
 // scoped links to its epics, stories and work items, the saved views filtered
-// to exactly it, and its description. Phases are what people set: nothing
-// here derives one from progress, and an unset one reads as unset. The
+// to exactly it, and its description. Phase and health are what people say:
+// nothing here derives one from progress, and an unset one reads as unset. The
 // project page is the shell's project scope (new issues, sidebar links); the
 // portfolio clears it.
 import { useQuery } from '@tanstack/react-query'
@@ -15,7 +16,7 @@ import type { IssueType, ProjectPhase } from '../../api/tracker'
 import { useText } from '../../i18n'
 import { WORK_ITEM_TYPES } from '../../model/issues'
 import { listHref, paths } from '../../routes/paths'
-import { ActionError, Badge, Button, cn, EmptyState, HrefLink, LinkButton, Loading, LoadFailed, Markdown, Notice, Section, TextInput, useDocumentTitle } from '../../ui'
+import { ActionError, Badge, Button, cn, EmptyState, HrefLink, LinkButton, Loading, LoadFailed, Markdown, Notice, Section, SelectInput, TextInput, useDocumentTitle } from '../../ui'
 import { FILTER_INPUT_ID } from '../issues/filter-bar'
 import { CreateProjectDialog, EditProjectDialog, PHASE_TEXT, ProjectSwatch } from '../issues/projects'
 import { SaveViewDialog } from '../issues/save-view-dialog'
@@ -23,8 +24,11 @@ import { useReference } from '../issues/use-reference'
 import { ProgressBar, TypeIcon } from '../issues/visuals'
 import { useToday } from '../sprints/sprint-ui'
 import { setUi } from '../ui-state'
-import { isPastTarget, matchesProject, orderProjects, PHASE_FILTERS, projectViews, readProjects, type PhaseFilter, type ProjectSummary } from './project-rules'
+import { MilestonesSection } from './milestones-section'
+import { LeadName, TeamLinks, TeamNames } from './ownership'
+import { isPastTarget, matchesProject, NO_PROJECT_FILTER, orderProjects, PHASE_FILTERS, PROJECT_HEALTHS, projectViews, readProjects, type HealthFilter, type ProjectFilter, type ProjectSummary } from './project-rules'
 import { ProjectTabs } from './project-tabs'
+import { HEALTH_TEXT, HealthSummary, ProjectUpdates } from './project-updates'
 
 const PHASE_TONE: Record<ProjectPhase, string> = {
   planned: 'bg-stone-100 text-stone-600 ring-stone-200',
@@ -60,17 +64,20 @@ function TargetDate({ project }: { project: ProjectSummary }) {
 export function ProjectsPage() {
   const { t } = useText()
   const navigate = useNavigate()
+  const { teams } = useReference()
   const query = useQuery({ ...projectsQuery, select: readProjects })
-  const [phase, setPhase] = useState<PhaseFilter>('all')
-  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState(NO_PROJECT_FILTER)
+  const narrow = (change: Partial<ProjectFilter>) => setFilter((current) => ({ ...current, ...change }))
   const [creating, setCreating] = useState(false)
   useDocumentTitle(t('tracker.project.sidebar'))
   useEffect(() => setUi({ scope: null }), [])
 
   const ordered = orderProjects(query.data ?? [])
   const active = ordered.filter((project) => !project.archived)
-  const shown = active.filter((project) => matchesProject(project, phase, search))
-  const archived = ordered.filter((project) => project.archived && matchesProject(project, phase, search))
+  const shown = active.filter((project) => matchesProject(project, filter))
+  const archived = ordered.filter((project) => project.archived && matchesProject(project, filter))
+  // An archived team is offered only while a project still names it.
+  const filterTeams = teams.filter((team) => !team.archived || team.id === filter.team || ordered.some((project) => project.teamIds.includes(team.id)))
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -98,33 +105,53 @@ export function ProjectsPage() {
             <>
               {query.isError ? <ActionError error={query.error} /> : null}
               {query.data.length > 0 ? (
-                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                <div className="flex flex-col gap-3">
                   <div role="group" aria-label={t('tracker.project.filterPhase')} className="flex max-w-full items-center gap-0.5 self-start overflow-x-auto rounded-md bg-stone-100 p-0.5">
                     {PHASE_FILTERS.map((value) => (
                       <button
                         key={value}
                         type="button"
-                        aria-pressed={phase === value}
-                        onClick={() => setPhase(value)}
+                        aria-pressed={filter.phase === value}
+                        onClick={() => narrow({ phase: value })}
                         className={cn(
                           'h-9 shrink-0 rounded px-2.5 text-xs whitespace-nowrap focus-visible:-outline-offset-2 md:h-7',
-                          phase === value ? 'bg-white font-medium text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900'
+                          filter.phase === value ? 'bg-white font-medium text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900'
                         )}
                       >
                         {value === 'all' ? t('tracker.project.filterAll') : t(PHASE_TEXT[value])}
-                        <span className="ml-1.5 text-stone-500 tabular-nums">{active.filter((project) => matchesProject(project, value, '')).length}</span>
+                        {/* How many rows this phase would show with the other filters as they are. */}
+                        <span className="ml-1.5 text-stone-500 tabular-nums">{active.filter((project) => matchesProject(project, { ...filter, phase: value })).length}</span>
                       </button>
                     ))}
                   </div>
-                  <div className="md:w-64">
-                    <TextInput
-                      id={FILTER_INPUT_ID}
-                      type="search"
-                      aria-label={t('tracker.project.search')}
-                      placeholder={t('tracker.project.search')}
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                    />
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_11rem]">
+                    <div className="col-span-2 sm:col-span-1">
+                      <TextInput
+                        id={FILTER_INPUT_ID}
+                        type="search"
+                        aria-label={t('tracker.project.search')}
+                        placeholder={t('tracker.project.search')}
+                        value={filter.query}
+                        onChange={(event) => narrow({ query: event.target.value })}
+                      />
+                    </div>
+                    <SelectInput aria-label={t('tracker.filter.team')} value={filter.team} onChange={(event) => narrow({ team: event.target.value })}>
+                      <option value="all">{t('tracker.project.allTeams')}</option>
+                      {filterTeams.map((team) => (
+                        <option key={team.id} value={team.id}>
+                          {team.archived ? `${team.name} (${t('tracker.project.archived')})` : team.name}
+                        </option>
+                      ))}
+                      <option value="none">{t('tracker.project.noTeams')}</option>
+                    </SelectInput>
+                    <SelectInput aria-label={t('tracker.project.filterHealth')} value={filter.health} onChange={(event) => narrow({ health: event.target.value as HealthFilter })}>
+                      <option value="all">{t('tracker.project.allHealth')}</option>
+                      {[...PROJECT_HEALTHS, 'none' as const].map((value) => (
+                        <option key={value} value={value}>
+                          {t(HEALTH_TEXT[value])}
+                        </option>
+                      ))}
+                    </SelectInput>
                   </div>
                 </div>
               ) : null}
@@ -142,13 +169,7 @@ export function ProjectsPage() {
               ) : shown.length === 0 ? (
                 <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-stone-300 bg-white px-4 py-4 text-sm text-stone-500">
                   <p>{t('tracker.project.noneMatch')}</p>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setPhase('all')
-                      setSearch('')
-                    }}
-                  >
+                  <Button size="sm" onClick={() => setFilter(NO_PROJECT_FILTER)}>
                     {t('tracker.filter.clear')}
                   </Button>
                 </div>
@@ -182,7 +203,7 @@ function ProjectList({ projects }: { projects: readonly ProjectSummary[] }) {
       {projects.map((project) => (
         <li
           key={project.id}
-          className={cn('relative flex flex-col gap-2 px-4 py-3 md:grid md:grid-cols-[minmax(0,1fr)_7rem_11rem_8.5rem] md:items-center md:gap-4', project.archived ? 'bg-stone-50/60' : 'hover:bg-stone-50')}
+          className={cn('relative flex flex-col gap-2 px-4 py-3 lg:grid lg:grid-cols-[minmax(0,1fr)_9rem_9.5rem_8.5rem] lg:items-center lg:gap-4', project.archived ? 'bg-stone-50/60' : 'hover:bg-stone-50')}
         >
           <div className="flex min-w-0 gap-2.5">
             <ProjectSwatch color={project.color} className="mt-1.5" />
@@ -192,13 +213,18 @@ function ProjectList({ projects }: { projects: readonly ProjectSummary[] }) {
                 {project.name}
               </HrefLink>
               {project.outcome ? <p className="mt-0.5 line-clamp-2 text-[13px] break-words text-stone-600">{project.outcome}</p> : null}
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <LeadName lead={project.lead} labelled />
+                <TeamNames teamIds={project.teamIds} />
+              </div>
             </div>
           </div>
-          {/* One wrapping line under the name on phones, three columns from `md`. */}
-          <div className="ml-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 md:contents">
-            <span className="flex">
+          {/* One wrapping line under the name on narrow screens, three columns from `lg`. */}
+          <div className="ml-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 lg:contents">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 lg:flex-col lg:items-start">
               <PhaseBadge phase={project.phase} />
-            </span>
+              <HealthSummary project={project} />
+            </div>
             <TargetDate project={project} />
             {project.progress && project.progress.total > 0 ? (
               <ProgressBar progress={project.progress} />
@@ -312,14 +338,14 @@ function ProjectDetail({ project, refreshError }: { project: ProjectSummary; ref
                 )}
               </div>
             )}
-            <dl className="mt-5 grid gap-x-6 gap-y-4 rounded-lg border border-line bg-white px-4 py-4 sm:grid-cols-[8rem_12rem_minmax(0,1fr)]">
+            <dl className="mt-5 grid gap-x-6 gap-y-4 rounded-lg border border-line bg-white px-4 py-4 sm:grid-cols-2 lg:grid-cols-[8rem_12rem_minmax(0,1fr)]">
               <Fact label={t('tracker.project.phase')}>
                 <PhaseBadge phase={project.phase} />
               </Fact>
               <Fact label={t('tracker.project.targetDate')}>
                 <TargetDate project={project} />
               </Fact>
-              <Fact label={t('tracker.hierarchy.progress')}>
+              <Fact label={t('tracker.hierarchy.progress')} className="sm:col-span-2 lg:col-span-1">
                 {progress && progress.total > 0 ? (
                   <>
                     <ProgressBar progress={progress} className="w-full [&>[role=progressbar]]:flex-1" />
@@ -332,6 +358,12 @@ function ProjectDetail({ project, refreshError }: { project: ProjectSummary; ref
                 )}
                 {progress ? <p className="mt-1 text-xs text-stone-500">{t('tracker.project.progressHint')}</p> : null}
               </Fact>
+              <Fact label={t('tracker.project.lead')}>
+                <LeadName lead={project.lead} />
+              </Fact>
+              <Fact label={t('tracker.project.teams')} className="lg:col-span-2">
+                <TeamLinks teamIds={project.teamIds} />
+              </Fact>
             </dl>
             {/* The phase and the count are separate facts; where they disagree, say so and leave the decision to people. */}
             {project.phase === 'completed' && openWork > 0 ? (
@@ -340,6 +372,10 @@ function ProjectDetail({ project, refreshError }: { project: ProjectSummary; ref
               <p className="mt-2 text-xs text-stone-600">{t('tracker.project.allWorkDone')}</p>
             ) : null}
           </Section>
+
+          <ProjectUpdates project={project} />
+
+          <MilestonesSection projectId={project.id} archived={project.archived} />
 
           <Section title={t('tracker.project.contents')}>
             <ul className="divide-y divide-stone-100 overflow-hidden rounded-lg border border-line bg-white">
@@ -409,9 +445,9 @@ function ProjectDetail({ project, refreshError }: { project: ProjectSummary; ref
   )
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+function Fact({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
-    <div className="min-w-0">
+    <div className={cn('min-w-0', className)}>
       <dt className="text-xs font-medium text-stone-500">{label}</dt>
       <dd className="mt-1.5">{children}</dd>
     </div>

@@ -107,6 +107,19 @@ describe('issue collection refresh', () => {
     expect(lists.map((list) => client.getQueryState(list.queryKey)?.isInvalidated)).toEqual([true, true, false])
   })
 
+  test('a milestone move refreshes both affected lists but not an unrelated milestone in the same project', async () => {
+    const { poll } = watchEvents()
+    const { id } = await api.projects.create({ name: 'Release' })
+    const stages = await Promise.all(['Alpha', 'Beta', 'Launch'].map((name) => api.projects.createMilestone(id, { name })))
+    const issue = await api.issues.create({ type: 'task', title: 'Docs', projectId: id, milestoneId: stages[0].id })
+    const lists = stages.map((stage) => issuesQuery({ project: [id], milestone: [stage.id] }, 'updated'))
+    await Promise.all(lists.map((list) => client.fetchInfiniteQuery(list)))
+    await api.issues.update(issue.id, { milestoneId: stages[1].id })
+    await poll()
+    expect(lists.map((list) => client.getQueryState(list.queryKey)?.isInvalidated)).toEqual([true, true, false])
+    expect((await client.fetchInfiniteQuery(lists[1])).pages[0].items.map((item) => item.id)).toEqual([issue.id])
+  })
+
   test('a failed initial event read does not block browsing and recovery reconciles the unobserved window', async () => {
     const { events, poll } = watchEvents()
     events.mockRejectedValueOnce(new TrackerApiError(503, undefined))

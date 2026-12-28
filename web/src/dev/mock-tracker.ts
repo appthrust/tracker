@@ -61,11 +61,14 @@ import type {
   LabelColor,
   Link,
   Me,
+  Milestone,
   Person,
   Priority,
   Progress,
   Project,
   ProjectPhase,
+  ProjectUpdate,
+  ProjectUpdatePage,
   Team,
   Report,
   RequestKind,
@@ -173,11 +176,13 @@ const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 200
 const MAX_VIEWS = 50
 const PEOPLE_LIMIT = 20
+const PROJECT_TEAM_LIMIT = 50
+const MILESTONE_NAME_MAX = 100
 /** Most subjects one `reporter` filter may name (API.md, same limit as `assignee`). */
 const REPORTER_FILTER_MAX = 20
 /** Ancestor walks for the derived `epic`/`story` stop after this many hops (API.md). */
 const ANCESTOR_HOPS = 32
-const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/i
+const ULID_PATTERN = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i
 const DESCRIPTION_MAX_BYTES = 51_200
 const COMMENT_MAX_BYTES = 20_480
 const LABEL_COLORS: readonly LabelColor[] = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'indigo', 'purple', 'pink']
@@ -196,6 +201,7 @@ const FILTER_KEYS: Record<keyof Filter, true> = {
   parent: true,
   project: true,
   team: true,
+  milestone: true,
   epic: true,
   story: true,
   sprint: true,
@@ -252,6 +258,7 @@ type StoredIssue = {
   labelIds: string[]
   projectId: string | null
   teamId: string | null
+  milestoneId: string | null
   parentId: string | null
   dueOn: string | null
   report: Report | null
@@ -287,7 +294,12 @@ type StoredIdempotency = { body: string; status: number; response: string; at: n
 /** Who a request acts as: the signed-in person, or an agent's Access Key assertion with its scopes. */
 type Caller = { actor: Actor; role: Role; agent: StoredAgent | null; scopes: readonly string[] }
 type StoredAttachment = Attachment & { bytes: Uint8Array<ArrayBuffer>; deleted: boolean }
-type StoredProject = Omit<Project, 'archived' | 'issueCount' | 'openIssueCount' | 'progress'> & { archivedAt: string | null }
+type StoredMilestone = Omit<Milestone, 'issueCount' | 'progress'>
+type StoredProject = Omit<Project, 'archived' | 'issueCount' | 'openIssueCount' | 'progress' | 'health' | 'lastUpdateAt'> & {
+  archivedAt: string | null
+  milestones: StoredMilestone[]
+  updates: ProjectUpdate[]
+}
 type StoredTeam = Omit<Team, 'joined' | 'memberCount' | 'openIssueCount'> & { members: Map<string, Person> }
 type Block = { blockerId: string; blockedId: string }
 /** `state` is derived from `startedAt`/`closedAt`, as on the server. */
@@ -440,7 +452,10 @@ function seedTracker({ withProjects = process.env.MOCK_PROJECTS !== 'none' }: { 
   const statuses: Status[] = STATUS_SEED.map(([name, category, color], position) => ({ id: ulid(T0, seq++), name, category, position, color }))
   const labels: (Label & { createdAt: string })[] = LABEL_SEED.map(([name, color]) => ({ id: ulid(T0, seq++), name, color, createdAt: at(0) }))
   const projects: StoredProject[] = withProjects
-    ? PROJECT_SEED.map(([name, color]) => ({ id: ulid(T0, seq++), name, description: '', outcome: '', targetDate: null, phase: null, color, archivedAt: null, createdAt: at(0), updatedAt: at(0) }))
+    ? PROJECT_SEED.map(([name, color]) => ({
+        id: ulid(T0, seq++), name, description: '', outcome: '', targetDate: null, phase: null, color,
+        lead: null, teamIds: [], milestones: [], updates: [], archivedAt: null, createdAt: at(0), updatedAt: at(0),
+      }))
     : []
   const people = [MOCK_PEOPLE.alex, MOCK_PEOPLE.sam, MOCK_PEOPLE.jordan].map(personActor)
   const issues: StoredIssue[] = []
@@ -463,6 +478,7 @@ function seedTracker({ withProjects = process.env.MOCK_PROJECTS !== 'none' }: { 
       labelIds: [labels[i % labels.length]!.id],
       projectId: projects[seedProjectIndex(i + 1) ?? -1]?.id ?? null,
       teamId: null,
+      milestoneId: null,
       parentId: null,
       dueOn: null,
       report:
@@ -505,6 +521,7 @@ function seedTracker({ withProjects = process.env.MOCK_PROJECTS !== 'none' }: { 
       labelIds: [],
       projectId: null,
       teamId: null,
+      milestoneId: null,
       parentId,
       dueOn: null,
       report: null,
@@ -673,6 +690,7 @@ function seedAgents(seeded: MockState, ergoHandle: unknown = process.env.MOCK_ER
       labelIds: [],
       projectId: platformApi,
       teamId: null,
+      milestoneId: null,
       parentId: null,
       dueOn: null,
       report: null,
@@ -950,6 +968,7 @@ function summary(issue: StoredIssue): IssueSummary {
     labelIds: [...issue.labelIds],
     projectId: issue.projectId,
     teamId: issue.teamId,
+    milestoneId: issue.milestoneId,
     parent: parent ? ref(parent) : null,
     epic: epic ? ref(epic) : null,
     story: story ? ref(story) : null,
@@ -1105,12 +1124,24 @@ function teamView({ members, ...team }: StoredTeam): Team {
   return { ...team, joined: members.has(who().actor.sub), memberCount: members.size, openIssueCount }
 }
 
+function deliveryCounts() {
+  return { issueCount: 0, progress: { total: 0, completed: 0, points: { completed: 0, total: 0 } } }
+}
+
+function countDelivery(counts: Pick<Milestone, 'issueCount' | 'progress'>, issue: StoredIssue) {
+  counts.issueCount++
+  if (levelOf(issue.type) === 0) countProgress(counts.progress, issue)
+}
+
 function projectView(project: StoredProject): Project {
-  const issues = live().filter((issue) => issue.projectId === project.id)
-  const progress: Progress = { total: 0, completed: 0, points: { completed: 0, total: 0 } }
-  for (const issue of issues) {
-    if (levelOf(issue.type) === 0) countProgress(progress, issue)
+  const counts = deliveryCounts()
+  let openIssueCount = 0
+  for (const issue of state.issues) {
+    if (issue.deleted || issue.projectId !== project.id) continue
+    countDelivery(counts, issue)
+    if (!closedStatus(issue.statusId)) openIssueCount++
   }
+  const latest = project.updates.at(-1)
   return {
     id: project.id,
     name: project.name,
@@ -1118,14 +1149,31 @@ function projectView(project: StoredProject): Project {
     outcome: project.outcome,
     targetDate: project.targetDate,
     phase: project.phase,
-    progress,
+    lead: project.lead,
+    teamIds: project.teamIds,
+    health: latest?.health ?? null,
+    lastUpdateAt: latest?.createdAt ?? null,
+    ...counts,
     color: project.color,
     archived: project.archivedAt !== null,
-    issueCount: issues.length,
-    openIssueCount: issues.filter((issue) => !closedStatus(issue.statusId)).length,
+    openIssueCount,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
   }
+}
+
+function milestoneViews(project: StoredProject): Milestone[] {
+  if (!project.milestones.length) return []
+  const byId = new Map<string, Milestone>()
+  for (const milestone of project.milestones) byId.set(milestone.id, { ...milestone, ...deliveryCounts() })
+  for (const issue of state.issues) {
+    if (issue.deleted || issue.projectId !== project.id || !issue.milestoneId) continue
+    countDelivery(byId.get(issue.milestoneId)!, issue)
+  }
+  return [...byId.values()].sort((a, b) => {
+    if (a.targetDate !== b.targetDate) return a.targetDate === null ? 1 : b.targetDate === null ? -1 : a.targetDate.localeCompare(b.targetDate)
+    return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+  })
 }
 
 // --- validation -------------------------------------------------------------
@@ -1171,14 +1219,27 @@ function parentCycle(issueId: string, parentId: string): boolean {
   return false
 }
 
-/** `projectId` on an issue write: null clears; unknown or archived is refused unless it is the issue's current project (an unchanged archived project). */
-function projectRefProblem(value: unknown, current: string | null): Problem | undefined {
-  if (value === null || value === current) return undefined
-  if (typeof value !== 'string') return { path: 'projectId', message: 'projectId must be a string or null' }
-  const project = state.projects.find((candidate) => candidate.id === value)
-  if (!project) return { path: 'projectId', message: 'unknown project' }
-  if (project.archivedAt !== null) return { path: 'projectId', message: 'project is archived' }
-  return undefined
+/** Resolve both fields before any issue changes. A move never carries the old project's milestone with it. */
+function issueProject(input: Record<string, unknown>, current?: StoredIssue): Pick<StoredIssue, 'projectId' | 'milestoneId'> | Problem {
+  const previous = current?.projectId ?? null
+  const projectId = 'projectId' in input ? input.projectId : previous
+  const oldMilestone = projectId === previous ? current?.milestoneId ?? null : null
+  const milestoneId = 'milestoneId' in input ? input.milestoneId : oldMilestone
+  if (projectId !== null && typeof projectId !== 'string') return { path: 'projectId', message: 'projectId must be a string or null' }
+  if (milestoneId !== null && typeof milestoneId !== 'string') return { path: 'milestoneId', message: 'milestoneId must be a string or null' }
+  const assigningProject = projectId !== null && projectId !== previous
+  const assigningMilestone = milestoneId !== null && milestoneId !== oldMilestone
+  if (assigningProject || assigningMilestone) {
+    const project = state.projects.find((candidate) => candidate.id === projectId)
+    if (assigningProject) {
+      if (!project) return { path: 'projectId', message: 'unknown project' }
+      if (project.archivedAt !== null) return { path: 'projectId', message: 'project is archived' }
+    }
+    if (assigningMilestone && (!project || project.archivedAt !== null || !project.milestones.some((item) => item.id === milestoneId))) {
+      return { path: 'milestoneId', message: 'Milestone must belong to the active project' }
+    }
+  }
+  return { projectId, milestoneId }
 }
 
 function teamRefProblem(id: unknown, previous: string | null): Problem | undefined {
@@ -1187,22 +1248,53 @@ function teamRefProblem(id: unknown, previous: string | null): Problem | undefin
   }
 }
 
-function projectInputProblem(input: Record<string, unknown>, creating: boolean): Problem | undefined {
-  const known = ['name', 'description', 'color', 'phase', 'outcome', 'targetDate']
-  if (!creating) known.push('archived')
-  const unknownKey = Object.keys(input).find((key) => !known.includes(key))
-  if (unknownKey) return { path: unknownKey, message: `unknown field ${unknownKey}` }
+function deliveryInputProblem(input: Record<string, unknown>, creating: boolean, nameMax: number): Problem | undefined {
   if (creating || 'name' in input) {
-    if (typeof input.name !== 'string' || !input.name.trim() || Array.from(input.name.trim()).length > PROJECT_NAME_MAX) return { path: 'name', message: `name must be 1–${PROJECT_NAME_MAX} characters` }
+    if (typeof input.name !== 'string' || !input.name.trim() || input.name.includes('\0') || Array.from(input.name.trim()).length > nameMax) return { path: 'name', message: `name must be 1–${nameMax} characters` }
   }
-  if ('description' in input && (typeof input.description !== 'string' || bytes(input.description) > PROJECT_DESCRIPTION_MAX_BYTES))
+  if ('description' in input && (typeof input.description !== 'string' || input.description.includes('\0') || bytes(input.description) > PROJECT_DESCRIPTION_MAX_BYTES))
     return { path: 'description', message: `description must be at most ${PROJECT_DESCRIPTION_MAX_BYTES} bytes` }
+  if (input.targetDate != null) {
+    // ISO parsing, unlike Date.UTC(year, ...), preserves years 0001–0099.
+    const date = input.targetDate
+    const time = typeof date === 'string' && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date) : NaN
+    if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== date) return { path: 'targetDate', message: 'Expected a calendar date' }
+  }
+}
+
+function projectInputProblem(input: Record<string, unknown>, current?: StoredProject): Problem | undefined {
+  const known = ['name', 'description', 'color', 'phase', 'outcome', 'targetDate', 'leadSub', 'teamIds']
+  if (current) known.push('archived')
+  const unknownKey = Object.keys(input).find((key) => !known.includes(key))
+  if (unknownKey !== undefined) return { path: unknownKey, message: `unknown field ${unknownKey}` }
+  const problem = deliveryInputProblem(input, !current, PROJECT_NAME_MAX)
+  if (problem) return problem
+  const archived = input.archived ?? Boolean(current?.archivedAt)
+  const { leadSub, teamIds } = input
+  if (leadSub != null) {
+    if (typeof leadSub !== 'string' || !leadSub.trim() || leadSub.includes('\0') || Array.from(leadSub).length > 4096 || agentIdOf(leadSub) !== null)
+      return { path: 'leadSub', message: 'leadSub must name a person' }
+    if (archived && leadSub !== current?.lead?.sub) return { path: 'leadSub', message: 'project is archived' }
+  }
+  if ('teamIds' in input) {
+    if (!isStringArray(teamIds) || teamIds.length > PROJECT_TEAM_LIMIT || new Set(teamIds).size !== teamIds.length)
+      return { path: 'teamIds', message: `teamIds must list at most ${PROJECT_TEAM_LIMIT} distinct teams` }
+    if (teamIds.some((id) => !current?.teamIds.includes(id) && (archived || teamRefProblem(id, null))))
+      return { path: 'teamIds', message: 'New links require an active project and active workspace teams' }
+  }
   if ('outcome' in input && (typeof input.outcome !== 'string' || input.outcome.includes('\0') || bytes(input.outcome) > 1024)) return { path: 'outcome', message: 'Outcome must be valid text of at most 1024 bytes' }
-  if (input.targetDate != null && (!isDay(input.targetDate) || input.targetDate.startsWith('0000-'))) return { path: 'targetDate', message: 'Expected a calendar date' }
   if (input.phase != null && !['planned', 'active', 'completed'].includes(input.phase as string)) return { path: 'phase', message: 'Unknown phase' }
   if ('color' in input && !LABEL_COLORS.includes(input.color as LabelColor)) return { path: 'color', message: 'unknown color' }
   if ('archived' in input && typeof input.archived !== 'boolean') return { path: 'archived', message: 'archived must be a boolean' }
   return undefined
+}
+
+function setProjectParticipants(project: StoredProject, input: Record<string, unknown>) {
+  if ('leadSub' in input && input.leadSub !== project.lead?.sub) {
+    const actor = who().actor
+    project.lead = typeof input.leadSub !== 'string' ? null : input.leadSub === actor.sub ? personOf(actor) : personFor(input.leadSub)
+  }
+  if ('teamIds' in input) project.teamIds = (input.teamIds as string[]).sort()
 }
 
 /** Why an issue of `childType` cannot sit under its parent (same wording as the server's domain.ValidateHierarchy). */
@@ -1259,8 +1351,8 @@ function parseFilter(raw: string | null): Filter | Problem {
   if (reporter && (reporter.length > REPORTER_FILTER_MAX || reporter.some((value) => value.length === 0 || value.length > 4096)))
     return { path: 'filter.reporter', message: `reporter must list at most ${REPORTER_FILTER_MAX} subjects of 1 to 4096 characters` }
   if (typeof filter.createdAfter === 'string' && Number.isNaN(Date.parse(filter.createdAfter))) return { path: 'filter.createdAfter', message: 'createdAfter must be RFC 3339' }
-  for (const key of ['epic', 'story', 'team'] as const) {
-    if ((filter[key] as string[] | undefined)?.some((value) => value !== 'none' && !ULID_PATTERN.test(value))) return { path: `filter.${key}`, message: `${key} must list issue ids or none` }
+  for (const key of ['epic', 'story', 'project', 'team', 'milestone'] as const) {
+    if ((filter[key] as string[] | undefined)?.some((value) => value !== 'none' && !ULID_PATTERN.test(value))) return { path: `filter.${key}`, message: `${key} must list ids or none` }
   }
   if ((filter.sprint as string[] | undefined)?.some((value) => value !== 'none' && value !== 'active' && !ULID_PATTERN.test(value))) return { path: 'filter.sprint', message: 'sprint must list sprint ids, active or none' }
   return filter as Filter
@@ -1271,6 +1363,71 @@ function isProblem(value: unknown): value is Problem {
 }
 
 // --- handlers ---------------------------------------------------------------
+
+function projectUpdatesPage(project: StoredProject, params: URLSearchParams): Response {
+  const rawLimit = params.get('limit') ?? '20'
+  const limit = Number(rawLimit)
+  if (!/^\d+$/.test(rawLimit) || limit < 1 || limit > 100) return invalid('limit', 'limit must be between 1 and 100')
+  const cursor = params.get('cursor')
+  // now() is strictly increasing. Anchor each page to the previous report,
+  // not an offset that shifts when someone posts.
+  const updates = project.updates
+  let end = updates.length
+  if (cursor !== null) {
+    const decoded = Buffer.from(cursor, 'base64url')
+    if (decoded.toString('base64url') !== cursor) return invalid('cursor', 'cursor is not valid')
+    let anchor: { projectId: string; id: string; at: string }
+    try {
+      anchor = JSON.parse(decoded.toString('utf8'))
+    } catch {
+      return invalid('cursor', 'cursor is not valid')
+    }
+    if (anchor?.projectId !== project.id) return invalid('cursor', 'cursor is not valid')
+    end = updates.findIndex((item) => item.id === anchor.id && item.createdAt === anchor.at)
+    if (end < 0) return invalid('cursor', 'cursor is not valid')
+  }
+  const start = Math.max(end - limit, 0)
+  const items: ProjectUpdate[] = []
+  for (let i = end - 1; i >= start; i--) {
+    const report = updates[i]!
+    items.push({ ...report, author: actorView(report.author) })
+  }
+  const last = updates[start]
+  const nextCursor = start > 0 ? Buffer.from(JSON.stringify({ projectId: project.id, id: last!.id, at: last!.createdAt })).toString('base64url') : null
+  return json({ items, nextCursor } satisfies ProjectUpdatePage)
+}
+
+function postProjectUpdate(project: StoredProject, input: Record<string, unknown>): Response {
+  const unknownKey = Object.keys(input).find((key) => key !== 'health' && key !== 'body')
+  if (unknownKey !== undefined) return invalid(unknownKey, `unknown field ${unknownKey}`)
+  const { health, body } = input
+  if (health !== 'on_track' && health !== 'at_risk' && health !== 'off_track') return invalid('health', 'Unknown health')
+  if (typeof body !== 'string' || !body.trim() || body.includes('\0') || bytes(body) > 8192) return invalid('body', 'Expected nonblank Markdown of at most 8192 bytes')
+  const createdAt = now()
+  const report: ProjectUpdate = { id: nextId(), projectId: project.id, author: who().actor, health, body, createdAt }
+  project.updates.push(report)
+  return json(report, 201)
+}
+
+function writeMilestone(project: StoredProject, input: Record<string, unknown>, current?: StoredMilestone): Response {
+  const unknownKey = Object.keys(input).find((key) => !['name', 'description', 'targetDate'].includes(key))
+  if (unknownKey !== undefined) return invalid(unknownKey, `unknown field ${unknownKey}`)
+  const problem = deliveryInputProblem(input, !current, MILESTONE_NAME_MAX)
+  if (problem) return invalid(problem.path, problem.message)
+  const name = typeof input.name === 'string' ? input.name.trim() : current!.name
+  if (project.milestones.some((item) => item !== current && item.name === name)) return conflict('a milestone with this name exists')
+  const milestone: StoredMilestone = current ?? { id: nextId(), projectId: project.id, name, description: '', targetDate: null }
+  milestone.name = name
+  if (typeof input.description === 'string') milestone.description = input.description
+  if ('targetDate' in input) milestone.targetDate = input.targetDate as string | null
+  const counts = deliveryCounts()
+  if (current) {
+    for (const issue of state.issues) {
+      if (!issue.deleted && issue.milestoneId === milestone.id) countDelivery(counts, issue)
+    }
+  } else project.milestones.push(milestone)
+  return json({ ...milestone, ...counts } satisfies Milestone, current ? 200 : 201)
+}
 
 function matchingIssues(filter: Filter) {
   const me = who().actor.sub
@@ -1392,10 +1549,8 @@ async function createIssue(request: Request): Promise<Response> {
     const problem = teamRefProblem(input.teamId, null)
     if (problem) return invalid(problem.path, problem.message)
   }
-  if (input.projectId !== undefined) {
-    const problem = projectRefProblem(input.projectId, null)
-    if (problem) return invalid(problem.path, problem.message)
-  }
+  const project = issueProject(input)
+  if (isProblem(project)) return invalid(project.path, project.message)
   const estimate = estimateProblem(input.estimate, type)
   if (estimate) return invalid(estimate.path, estimate.message)
   if (input.sprintId !== undefined && input.sprintId !== null) {
@@ -1416,7 +1571,7 @@ async function createIssue(request: Request): Promise<Response> {
     reporter: who().actor,
     delegator: assigned.delegator,
     labelIds: [...new Set((input.labelIds as string[] | undefined) ?? [])],
-    projectId: typeof input.projectId === 'string' ? input.projectId : null,
+    ...project,
     teamId: typeof input.teamId === 'string' ? input.teamId : null,
     parentId: (input.parentId as string | undefined) ?? null,
     dueOn: (input.dueOn as string | undefined) ?? null,
@@ -1438,7 +1593,7 @@ async function createIssue(request: Request): Promise<Response> {
 async function updateIssue(issue: StoredIssue, request: Request): Promise<Response> {
   const input = await body(request)
   if (!input) return invalid('', 'A JSON object is required')
-  const known = ['title', 'description', 'type', 'priority', 'statusId', 'assigneeSub', 'labelIds', 'parentId', 'blocks', 'dueOn', 'report', 'projectId', 'teamId', 'estimate', 'sprintId', 'expectedUpdatedAt', 'ergoInputSHA256']
+  const known = ['title', 'description', 'type', 'priority', 'statusId', 'assigneeSub', 'labelIds', 'parentId', 'blocks', 'dueOn', 'report', 'projectId', 'teamId', 'milestoneId', 'estimate', 'sprintId', 'expectedUpdatedAt', 'ergoInputSHA256']
   const unknownKey = Object.keys(input).find((key) => !known.includes(key))
   if (unknownKey) return invalid(unknownKey, `unknown field ${unknownKey}`)
   if ('ergoInputSHA256' in input && input.ergoInputSHA256 !== (await ergoInputSHA256(issue.title, issue.description))) return conflict('the title or description is not what was confirmed')
@@ -1485,10 +1640,8 @@ async function updateIssue(issue: StoredIssue, request: Request): Promise<Respon
     const problem = teamRefProblem(input.teamId, issue.teamId)
     if (problem) return invalid(problem.path, problem.message)
   }
-  if ('projectId' in input) {
-    const problem = projectRefProblem(input.projectId, issue.projectId)
-    if (problem) return invalid(problem.path, problem.message)
-  }
+  const project = issueProject(input, issue)
+  if (isProblem(project)) return invalid(project.path, project.message)
   const nextType = (input.type as IssueType | undefined) ?? issue.type
   if ('report' in input && input.report !== null) {
     const problem = reportProblem(input.report)
@@ -1598,10 +1751,13 @@ async function updateIssue(issue: StoredIssue, request: Request): Promise<Respon
     change('team', issue.teamId, input.teamId)
     issue.teamId = input.teamId as string | null
   }
-  if ('projectId' in input && (input.projectId ?? null) !== issue.projectId) {
-    const next = (input.projectId as string | null) ?? null
-    change('project', issue.projectId, next)
-    issue.projectId = next
+  if (project.projectId !== issue.projectId) {
+    change('project', issue.projectId, project.projectId)
+    issue.projectId = project.projectId
+  }
+  if (project.milestoneId !== issue.milestoneId) {
+    change('milestone', issue.milestoneId, project.milestoneId)
+    issue.milestoneId = project.milestoneId
   }
   if (nextEstimate !== issue.estimate) {
     change('estimate', issue.estimate, nextEstimate)
@@ -2504,7 +2660,7 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
   if (route === 'POST /projects') {
     const input = await body(request)
     if (!input) return invalid('', 'A JSON object is required')
-    const problem = projectInputProblem(input, true)
+    const problem = projectInputProblem(input)
     if (problem) return invalid(problem.path, problem.message)
     const name = (input.name as string).trim()
     if (state.projects.some((project) => project.name === name)) return conflict('a project with this name exists')
@@ -2513,10 +2669,32 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
       id: nextId(), name, description: (input.description as string | undefined) ?? '',
       outcome: (input.outcome as string | undefined) ?? '', phase: (input.phase as ProjectPhase | undefined) ?? null,
       targetDate: (input.targetDate as string | undefined) ?? null, color: (input.color as LabelColor | undefined) ?? 'gray',
-      archivedAt: null, createdAt: time, updatedAt: time,
+      lead: null, teamIds: [], milestones: [], updates: [], archivedAt: null, createdAt: time, updatedAt: time,
     }
+    setProjectParticipants(project, input)
     state.projects.push(project)
     return json(projectView(project), 201)
+  }
+  if (
+    (match = route.match(/^(GET|POST) \/projects\/([^/]+)\/(updates|milestones)$/)) ||
+    (match = route.match(/^(PATCH|DELETE) \/projects\/([^/]+)\/(milestones)\/([^/]+)$/))
+  ) {
+    const [, method, rawId, resource, rawMilestoneId] = match
+    const input = method === 'POST' || method === 'PATCH' ? await body(request) : undefined
+    const project = state.projects.find((candidate) => candidate.id === decodeURIComponent(rawId!))
+    if (!project) return notFound()
+    if (method === 'GET') return resource === 'updates' ? projectUpdatesPage(project, url.searchParams) : json({ items: milestoneViews(project) })
+    if (project.archivedAt !== null) return conflict('project is archived')
+    const milestone = rawMilestoneId ? project.milestones.find((item) => item.id === decodeURIComponent(rawMilestoneId)) : undefined
+    if (rawMilestoneId && !milestone) return notFound()
+    if (method === 'DELETE' && milestone) {
+      if (state.issues.some((issue) => !issue.deleted && issue.milestoneId === milestone.id)) return conflict('issues still belong to this milestone')
+      for (const issue of state.issues) if (issue.milestoneId === milestone.id) issue.milestoneId = null
+      project.milestones.splice(project.milestones.indexOf(milestone), 1)
+      return noContent()
+    }
+    if (!input) return invalid('', 'A JSON object is required')
+    return resource === 'updates' ? postProjectUpdate(project, input) : writeMilestone(project, input, milestone)
   }
   if ((match = route.match(/^(GET|PATCH|DELETE) \/projects\/([^/]+)$/))) {
     const [, method, rawId] = match
@@ -2526,6 +2704,7 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
     if (method === 'DELETE') {
       if (!isAdmin()) return forbidden()
       if (live().some((issue) => issue.projectId === project.id)) return conflict('issues still belong to this project; archive it instead')
+      if (project.updates.length || project.milestones.length) return conflict('project has updates or milestones; archive it instead')
       for (const issue of state.issues) if (issue.projectId === project.id) issue.projectId = null
       state.projects = state.projects.filter((candidate) => candidate !== project)
       return noContent()
@@ -2533,9 +2712,10 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
     const input = await body(request)
     if (!input) return invalid('', 'A JSON object is required')
     if ('archived' in input && !isAdmin()) return forbidden()
-    const problem = projectInputProblem(input, false)
+    const problem = projectInputProblem(input, project)
     if (problem) return invalid(problem.path, problem.message)
     if (typeof input.name === 'string' && state.projects.some((other) => other !== project && other.name === (input.name as string).trim())) return conflict('a project with this name exists')
+    setProjectParticipants(project, input)
     if (typeof input.name === 'string') project.name = input.name.trim()
     if (typeof input.description === 'string') project.description = input.description
     if (typeof input.outcome === 'string') project.outcome = input.outcome

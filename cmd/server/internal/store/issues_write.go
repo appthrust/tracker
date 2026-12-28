@@ -36,6 +36,7 @@ type IssueCreate struct {
 	LabelIDs    []string       `json:"labelIds"`
 	ProjectID   *string        `json:"projectId"`
 	TeamID      *string        `json:"teamId"`
+	MilestoneID *string        `json:"milestoneId"`
 	Estimate    *string        `json:"estimate"`
 	SprintID    *string        `json:"sprintId"`
 	ParentID    *string        `json:"parentId"`
@@ -54,6 +55,7 @@ type IssuePatch struct {
 	LabelIDs          Field[[]string]      `json:"labelIds"`
 	ProjectID         Field[string]        `json:"projectId"`
 	TeamID            Field[string]        `json:"teamId"`
+	MilestoneID       Field[string]        `json:"milestoneId"`
 	Estimate          Field[string]        `json:"estimate"`
 	SprintID          Field[string]        `json:"sprintId"`
 	ParentID          Field[string]        `json:"parentId"`
@@ -191,7 +193,7 @@ func (t *Tx) replaceBlocks(id string, ids []string) ([]domain.IssueRef, error) {
 	return items, nil
 }
 func (t *Tx) CreateIssue(input IssueCreate, actor domain.Person, assignee *domain.Person) (domain.Issue, error) {
-	item := domain.Issue{IssueSummary: domain.IssueSummary{ID: ulid.Make().String(), Title: strings.TrimSpace(input.Title), Type: input.Type, Priority: input.Priority, StatusID: input.StatusID, Assignee: assignee, Reporter: actor, ProjectID: input.ProjectID, TeamID: input.TeamID, Estimate: input.Estimate, DueOn: input.DueOn, Report: input.Report}, Description: input.Description}
+	item := domain.Issue{IssueSummary: domain.IssueSummary{ID: ulid.Make().String(), Title: strings.TrimSpace(input.Title), Type: input.Type, Priority: input.Priority, StatusID: input.StatusID, Assignee: assignee, Reporter: actor, ProjectID: input.ProjectID, TeamID: input.TeamID, MilestoneID: input.MilestoneID, Estimate: input.Estimate, DueOn: input.DueOn, Report: input.Report}, Description: input.Description}
 	if item.Priority == "" {
 		item.Priority = "none"
 	}
@@ -205,6 +207,9 @@ func (t *Tx) CreateIssue(input IssueCreate, actor domain.Person, assignee *domai
 		return item, err
 	}
 	if err := t.validateTeamAssignment(item.TeamID); err != nil {
+		return item, err
+	}
+	if err := t.validateMilestoneAssignment(item.ProjectID, item.MilestoneID); err != nil {
 		return item, err
 	}
 	if item.StatusID == "" {
@@ -252,7 +257,9 @@ func (t *Tx) CreateIssue(input IssueCreate, actor domain.Person, assignee *domai
 	if item.Parent != nil {
 		parent = item.Parent.ID
 	}
-	if err := t.Exec(`INSERT INTO tracker_issue (id,workspace_id,number,title,description,type,priority,status_id,assignee_sub,assignee_name,reporter_sub,reporter_name,parent_id,due_on,report,completed_at,project_id,estimate,sprint_id,team_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`, item.ID, t.WorkspaceID, item.Number, item.Title, item.Description, item.Type, item.Priority, item.StatusID, sub, name, actor.Sub, actor.Name, parent, item.DueOn, report, item.CompletedAt, item.ProjectID, item.Estimate, sprintID(item.Sprint), item.TeamID); err != nil {
+	if err := t.Exec(`INSERT INTO tracker_issue (id,workspace_id,number,title,description,type,priority,status_id,assignee_sub,assignee_name,reporter_sub,reporter_name,parent_id,due_on,report,completed_at,project_id,estimate,sprint_id,team_id,milestone_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+		item.ID, t.WorkspaceID, item.Number, item.Title, item.Description, item.Type, item.Priority, item.StatusID, sub, name, actor.Sub, actor.Name, parent, item.DueOn, report, item.CompletedAt, item.ProjectID, item.Estimate, sprintID(item.Sprint), item.TeamID, item.MilestoneID); err != nil {
 		return item, err
 	}
 	if err := t.saveDelegator(item.ID, item.Delegator); err != nil {
@@ -346,12 +353,19 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 	if input.ErgoInputSHA256.Present && (sandbox == nil || t.Ergo == nil) {
 		return old, httpx.Forbidden()
 	}
-	if input.ProjectID.Present {
+	if input.ProjectID.Present && !reflect.DeepEqual(old.ProjectID, input.ProjectID.Value) {
 		item.ProjectID = input.ProjectID.Value
-		if !reflect.DeepEqual(old.ProjectID, item.ProjectID) {
-			if err := t.validateProjectAssignment(item.ProjectID); err != nil {
-				return item, err
-			}
+		if err := t.validateProjectAssignment(item.ProjectID); err != nil {
+			return item, err
+		}
+		// A move drops the old milestone. Validate any explicit replacement
+		// against the destination, even if the caller repeated the old ID.
+		item.MilestoneID = nil
+	}
+	if input.MilestoneID.Present && !reflect.DeepEqual(item.MilestoneID, input.MilestoneID.Value) {
+		item.MilestoneID = input.MilestoneID.Value
+		if err := t.validateMilestoneAssignment(item.ProjectID, item.MilestoneID); err != nil {
+			return item, err
 		}
 	}
 	if input.TeamID.Present && !reflect.DeepEqual(old.TeamID, input.TeamID.Value) {
@@ -479,6 +493,7 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 		{"title", old.Title, item.Title}, {"description", old.Description, item.Description}, {"type", old.Type, item.Type}, {"priority", old.Priority, item.Priority}, {"status", old.StatusID, item.StatusID}, {"assignee", old.Assignee, item.Assignee}, {"labels", old.LabelIDs, item.LabelIDs}, {"parent", old.Parent, item.Parent}, {"blocks", old.Blocks, item.Blocks}, {"due", old.DueOn, item.DueOn}, {"report", old.Report, item.Report},
 		{"project", old.ProjectID, item.ProjectID},
 		{"team", old.TeamID, item.TeamID},
+		{"milestone", old.MilestoneID, item.MilestoneID},
 		{"estimate", old.Estimate, item.Estimate}, {"sprint", old.Sprint, item.Sprint},
 		{"delegator", old.Delegator, item.Delegator},
 	} {
@@ -503,7 +518,9 @@ func (t *Tx) PatchIssue(id string, input IssuePatch, who domain.Actor, assignee 
 	if err != nil {
 		return item, err
 	}
-	if err := t.Exec(`UPDATE tracker_issue SET title=$3,description=$4,type=$5,priority=$6,status_id=$7,assignee_sub=$8,assignee_name=$9,parent_id=$10,due_on=$11,report=$12,completed_at=$13,project_id=$14,estimate=$15,sprint_id=$16,team_id=$17,updated_at=now() WHERE workspace_id=$1 AND id=$2`, t.WorkspaceID, item.ID, item.Title, item.Description, item.Type, item.Priority, item.StatusID, sub, name, parent, item.DueOn, report, item.CompletedAt, item.ProjectID, item.Estimate, sprintID(item.Sprint), item.TeamID); err != nil {
+	if err := t.Exec(`UPDATE tracker_issue SET title=$3,description=$4,type=$5,priority=$6,status_id=$7,assignee_sub=$8,assignee_name=$9,parent_id=$10,due_on=$11,report=$12,completed_at=$13,project_id=$14,estimate=$15,sprint_id=$16,team_id=$17,milestone_id=$18,updated_at=now()
+		WHERE workspace_id=$1 AND id=$2`,
+		t.WorkspaceID, item.ID, item.Title, item.Description, item.Type, item.Priority, item.StatusID, sub, name, parent, item.DueOn, report, item.CompletedAt, item.ProjectID, item.Estimate, sprintID(item.Sprint), item.TeamID, item.MilestoneID); err != nil {
 		return item, err
 	}
 	if err := t.saveDelegator(item.ID, item.Delegator); err != nil {

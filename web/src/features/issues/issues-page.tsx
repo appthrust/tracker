@@ -23,6 +23,7 @@ import { Bot, Bug, Bookmark, Columns3, Hand, List, MoreHorizontal, Plus, RotateC
 import { DropdownMenu } from 'radix-ui'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { issueGroupsQuery } from '../../api/issue-groups'
+import { milestonesQuery } from '../../api/project-delivery'
 import { sprintsQuery, useViewMutations } from '../../api/queries'
 import type { Filter, GroupBy, IssueSummary, Sort, Sprint, View, ViewLayout } from '../../api/tracker'
 import { useText } from '../../i18n'
@@ -40,6 +41,7 @@ import { useSectionPages, useSectionToggles, type PagedSection } from './issue-p
 import { firstNewIssue, sectionPlans } from './issue-sections'
 import { focusIssueRow, IssueViewport } from './issue-window'
 import { NO_PROJECT, ProjectScopeSwitcher } from './projects'
+import { withProjects } from '../projects/milestone-rules'
 import { ProjectTabs } from '../projects/project-tabs'
 import { SaveViewDialog } from './save-view-dialog'
 import { usePanelTabs } from './use-panel-tabs'
@@ -132,14 +134,18 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
     },
     [setSearch, view, preset, pageSprint]
   )
-  const onScope = (next: string | null) => onFilter({ ...filter, project: next ? [next] : undefined })
+  const onScope = (next: string | null) => onFilter(withProjects(filter, next ? [next] : undefined))
 
+  const { data: milestones } = useQuery(milestonesQuery(scopeProject?.id))
+  const milestoneNames = useMemo(() => new Map(milestones?.map((item) => [item.id, item.name])), [milestones])
+  const selectedMilestone = filter.milestone?.length === 1 ? filter.milestone[0] : undefined
+  const milestoneId = !scopeProject?.archived && selectedMilestone && milestoneNames.has(selectedMilestone) ? selectedMilestone : undefined
   const team = filter.team?.length === 1 ? filter.team[0] : null
   const storiesOnly = filter.type?.length === 1 && filter.type[0] === 'story'
   useEffect(() => {
-    setUi({ scope, teamScope: team && team !== 'none' ? team : null })
-    return () => setUi({ teamScope: null })
-  }, [scope, team])
+    setUi({ scope, teamScope: team && team !== 'none' ? team : null, milestoneScope: milestoneId })
+    return () => setUi({ teamScope: null, milestoneScope: undefined })
+  }, [scope, team, milestoneId])
 
   const summaries = useQuery(issueGroupsQuery(filter, groupBy === 'none' ? 'status' : groupBy))
   const query = groupBy === 'sprint' && !sprints.data ? sprints : summaries
@@ -155,7 +161,11 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
   const noActiveSprint = page.kind === 'currentSprint' && sprints.isSuccess && !activeSprint
   const showRows = Boolean(query.data) && !noActiveSprint && !empty
   const sprintScreen = page.kind === 'sprint' || page.kind === 'currentSprint'
-  const rows: RowOptions = { showProject: filter.project?.length !== 1, showSprint: !sprintScreen && groupBy !== 'sprint', sprintScreen, project: filter.project, team: filter.team }
+  const rows: RowOptions = {
+    showProject: filter.project?.length !== 1, showSprint: !sprintScreen && groupBy !== 'sprint',
+    sprintScreen, project: filter.project, team: filter.team, milestone: filter.milestone,
+    milestoneNames: selectedMilestone ? undefined : milestoneNames,
+  }
   const onToggle = (section: PagedSection) => toggle(`${groupBy}:${section.key}`, section.collapsed)
   const navigation = useMemo(() => showRows ? sections.map((section) => ({
     section,
@@ -255,12 +265,13 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
     setUi({ sprintScope: sprintDefault ?? null })
     return () => setUi({ sprintScope: null })
   }, [sprintDefault])
-  const newIssue = (statusId?: string) => setUi({ newIssue: { statusId, projectId: projectDefault, sprintId: sprintDefault, type: storiesOnly ? 'story' : undefined } })
+  const newIssue = (statusId?: string) => setUi({ newIssue: { statusId, projectId: projectDefault, milestoneId, sprintId: sprintDefault, type: storiesOnly ? 'story' : undefined } })
   // "+" on a group: its epic/story becomes the parent, or its sprint the sprint.
   const newInGroup = (section: PagedSection) =>
     setUi({
       newIssue: {
         projectId: projectDefault,
+        milestoneId,
         parent: section.header ?? undefined,
         sprintId: groupBy === 'sprint' && section.key !== BACKLOG ? section.key : sprintDefault,
       },
@@ -304,7 +315,7 @@ export function IssuesPage({ page, path, search, top }: { page: IssuesPageKind; 
         </div>
       </header>
       {scopeProject && (page.kind === 'all' || page.kind === 'board' || view) ? (
-        <ProjectTabs projectId={scopeProject.id} current={view ? 'view' : layout === 'board' ? 'board' : storiesOnly ? 'stories' : 'issues'} team={filter.team} />
+        <ProjectTabs projectId={scopeProject.id} current={view ? 'view' : layout === 'board' ? 'board' : storiesOnly ? 'stories' : 'issues'} team={filter.team} milestone={filter.milestone} />
       ) : null}
       {top}
       <FilterBar

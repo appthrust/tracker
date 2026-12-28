@@ -147,6 +147,23 @@ describe('tracker API client', () => {
     expect(issue.statusId).not.toBe('S')
   })
 
+  test('project moves clear only the previous milestone, preserving unrelated team and personal ownership', async () => {
+    const { api } = mockApi()
+    const project = await api.projects.create({ name: 'First launch' })
+    const other = await api.projects.create({ name: 'Next launch' })
+    const team = await api.teams.create({ name: 'Product' })
+    const milestone = await api.projects.createMilestone(project.id, { name: 'Early access' })
+    const next = await api.projects.createMilestone(other.id, { name: 'Launch' })
+    const work = await api.issues.create({ title: 'Onboarding', type: 'task', projectId: project.id, teamId: team.id, milestoneId: milestone.id, assigneeSub: 'dev-sam' })
+    expect(applyIssuePatch(work, { projectId: project.id }).milestoneId).toBe(milestone.id)
+    expect(applyIssuePatch(work, { projectId: null }).milestoneId).toBeNull()
+    expect(applyIssuePatch(work, { projectId: other.id })).toMatchObject({ milestoneId: null, teamId: team.id, assignee: { sub: 'dev-sam' } })
+    const change = { projectId: other.id, milestoneId: next.id }
+    const moved = await api.issues.update(work.id, change)
+    expect(moved).toMatchObject({ projectId: other.id, milestoneId: next.id, teamId: team.id })
+    expect(applyIssuePatch(work, change).milestoneId).toBe(moved.milestoneId)
+  })
+
   test('optimistic parent: the derived epic and story follow the picked parent; clearing it clears both', async () => {
     const { api } = mockApi()
     const task = await api.issues.get('APT-5')

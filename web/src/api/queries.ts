@@ -228,7 +228,11 @@ export function applyIssuePatch<T extends IssueSummary>(issue: T, input: UpdateI
   if (input.labelIds !== undefined) next.labelIds = input.labelIds
   if (input.dueOn !== undefined) next.dueOn = input.dueOn
   if (input.report !== undefined) next.report = input.report
-  if (input.projectId !== undefined) next.projectId = input.projectId
+  if (input.projectId !== undefined && input.projectId !== issue.projectId) {
+    next.projectId = input.projectId
+    next.milestoneId = null
+  }
+  if (input.milestoneId !== undefined) next.milestoneId = input.milestoneId
   if (input.teamId !== undefined) next.teamId = input.teamId
   if (input.estimate !== undefined) next.estimate = input.estimate
   if (input.sprintId !== undefined) next.sprint = input.sprintId === null ? null : (sprint ?? issue.sprint)
@@ -299,6 +303,12 @@ export function useUpdateIssue() {
       if (input.projectId !== undefined || input.statusId !== undefined || input.type !== undefined || input.estimate !== undefined) {
         void client.invalidateQueries({ queryKey: projectsQuery.queryKey })
       }
+      if (input.milestoneId !== undefined || snapshot?.before?.milestoneId || issue?.milestoneId) {
+        const affected = new Set([snapshot?.before?.projectId, issue?.projectId])
+        for (const project of affected) {
+          if (project) void client.invalidateQueries({ queryKey: [...TRACKER_KEY, 'milestones', project] })
+        }
+      }
       if (input.teamId !== undefined || input.statusId !== undefined) void client.invalidateQueries({ queryKey: teamsQuery.queryKey })
       // Estimates, statuses and membership move sprint tallies and charts.
       void client.invalidateQueries({ queryKey: SPRINTS_KEY })
@@ -326,6 +336,7 @@ const invalidateIssues = (client: QueryClient, changes?: IssueChange[]) =>
     client.invalidateQueries({ queryKey: ISSUE_KEY }),
     client.invalidateQueries({ queryKey: workspaceQuery.queryKey }),
     client.invalidateQueries({ queryKey: projectsQuery.queryKey }),
+    client.invalidateQueries({ queryKey: [...TRACKER_KEY, 'milestones'] }),
     client.invalidateQueries({ queryKey: teamsQuery.queryKey }),
     client.invalidateQueries({ queryKey: SPRINTS_KEY }),
   ])

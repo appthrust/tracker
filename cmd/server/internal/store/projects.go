@@ -3,20 +3,25 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/appthrust/appserver-go/appserver/httpx"
 	"github.com/appthrust/tracker/cmd/server/internal/domain"
+	"github.com/lib/pq"
 	"github.com/oklog/ulid/v2"
 )
 
 type ProjectCreate struct {
-	Name        string  `json:"name"`
-	Description string  `json:"description"`
-	Outcome     string  `json:"outcome"`
-	TargetDate  *string `json:"targetDate"`
-	Phase       *string `json:"phase"`
-	Color       *string `json:"color"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Outcome     string   `json:"outcome"`
+	TargetDate  *string  `json:"targetDate"`
+	Phase       *string  `json:"phase"`
+	LeadSub     *string  `json:"leadSub"`
+	LeadName    *string  `json:"-"`
+	TeamIDs     []string `json:"teamIds"`
+	Color       *string  `json:"color"`
 }
 
 type ProjectPatch struct {
@@ -25,6 +30,9 @@ type ProjectPatch struct {
 	Outcome     *string       `json:"outcome"`
 	TargetDate  Field[string] `json:"targetDate"`
 	Phase       Field[string] `json:"phase"`
+	LeadSub     Field[string] `json:"leadSub"`
+	LeadName    *string       `json:"-"`
+	TeamIDs     []string      `json:"teamIds"`
 	Color       *string       `json:"color"`
 	Archived    *bool         `json:"archived"`
 }
@@ -38,17 +46,31 @@ const projectSelect = `SELECT p.id,p.name,p.description,p.outcome,to_char(p.targ
 	count(*) FILTER (WHERE ` + projectWorkSQL + `),count(*) FILTER (WHERE ` + projectDoneSQL + `),
 	coalesce(sum(` + pointsSQL + `) FILTER (WHERE ` + projectWorkSQL + `),0),
 	coalesce(sum(` + pointsSQL + `) FILTER (WHERE ` + projectDoneSQL + `),0),
-	p.created_at,p.updated_at
+	p.created_at,p.updated_at,p.lead_sub,p.lead_name,
+	ARRAY(SELECT team_id FROM tracker_project_team WHERE workspace_id=p.workspace_id AND project_id=p.id ORDER BY team_id),
+	latest.health,latest.created_at
 	FROM tracker_project p
+	LEFT JOIN LATERAL (
+		SELECT health,created_at FROM tracker_project_update
+		WHERE workspace_id=p.workspace_id AND project_id=p.id` + projectUpdateOrderSQL + `LIMIT 1
+	) latest ON true
 	LEFT JOIN tracker_issue d ON d.project_id=p.id AND d.workspace_id=p.workspace_id AND d.deleted_at IS NULL
 	LEFT JOIN tracker_status s ON s.id=d.status_id `
+const projectGroupSQL = ` GROUP BY p.id,p.workspace_id,latest.health,latest.created_at`
 
 func scanProject(row scanner) (domain.Project, error) {
 	var item domain.Project
+	var sub, name sql.NullString
 	err := row.Scan(&item.ID, &item.Name, &item.Description, &item.Outcome, &item.TargetDate, &item.Phase,
 		&item.Color, &item.Archived, &item.IssueCount, &item.OpenIssueCount,
 		&item.Progress.Total, &item.Progress.Completed, &item.Progress.Points.Total, &item.Progress.Points.Completed,
-		&item.CreatedAt, &item.UpdatedAt)
+		&item.CreatedAt, &item.UpdatedAt, &sub, &name, pq.Array(&item.TeamIDs), &item.Health, &item.LastUpdateAt)
+	if sub.Valid {
+		item.Lead = &domain.Person{Sub: sub.String, Name: name.String}
+	}
+	if item.LastUpdateAt != nil {
+		*item.LastUpdateAt = item.LastUpdateAt.UTC()
+	}
 	item.CreatedAt = item.CreatedAt.UTC()
 	item.UpdatedAt = item.UpdatedAt.UTC()
 	return item, err
@@ -56,7 +78,7 @@ func scanProject(row scanner) (domain.Project, error) {
 
 func (t *Tx) Projects(includeArchived bool) ([]domain.Project, error) {
 	items := []domain.Project{}
-	rows, err := t.SQL.QueryContext(t.Context, projectSelect+`WHERE p.workspace_id=$1 AND ($2 OR p.archived_at IS NULL) GROUP BY p.id ORDER BY p.name,p.id`, t.WorkspaceID, includeArchived)
+	rows, err := t.SQL.QueryContext(t.Context, projectSelect+`WHERE p.workspace_id=$1 AND ($2 OR p.archived_at IS NULL)`+projectGroupSQL+` ORDER BY p.name,p.id`, t.WorkspaceID, includeArchived)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +94,60 @@ func (t *Tx) Projects(includeArchived bool) ([]domain.Project, error) {
 }
 
 func (t *Tx) Project(id string) (domain.Project, error) {
-	return scanProject(t.SQL.QueryRowContext(t.Context, projectSelect+`WHERE p.workspace_id=$1 AND p.id=$2 GROUP BY p.id`, t.WorkspaceID, id))
+	return scanProject(t.SQL.QueryRowContext(t.Context, projectSelect+`WHERE p.workspace_id=$1 AND p.id=$2`+projectGroupSQL, t.WorkspaceID, id))
+}
+
+// InWorkspace holds the workspace write lock through validation and replacement.
+// item has the requested archive state and the existing lead and team links.
+func (t *Tx) validateProjectCoordination(item *domain.Project, leadSub *string, teamIDs []string) error {
+	if leadSub != nil {
+		if err := domain.ValidateProjectLead(*leadSub); err != nil {
+			return err
+		}
+		if item.Archived && (item.Lead == nil || item.Lead.Sub != *leadSub) {
+			return &domain.FieldError{Path: "leadSub", Message: "Archived projects cannot receive a new lead"}
+		}
+	}
+	if len(teamIDs) == 0 || slices.Equal(teamIDs, item.TeamIDs) {
+		return nil
+	}
+	if len(teamIDs) > 50 {
+		return &domain.FieldError{Path: "teamIds", Message: "At most 50 teams may participate"}
+	}
+	for _, id := range teamIDs {
+		if !domain.ValidID(id) {
+			return &domain.FieldError{Path: "teamIds", Message: "Expected team IDs"}
+		}
+	}
+	// A team counts only once. Existing links survive archiving of either side.
+	var matches int
+	err := t.SQL.QueryRowContext(t.Context, `SELECT count(*) FROM tracker_team WHERE workspace_id=$1 AND id=ANY($2)
+		AND ((NOT $3 AND archived_at IS NULL) OR id=ANY($4))`,
+		t.WorkspaceID, pq.Array(teamIDs), item.Archived, pq.Array(item.TeamIDs)).Scan(&matches)
+	if err != nil {
+		return err
+	}
+	if matches != len(teamIDs) {
+		return &domain.FieldError{Path: "teamIds", Message: "Teams must be distinct and belong to this workspace; new links require an active project and team"}
+	}
+	return nil
+}
+
+func (t *Tx) replaceProjectTeams(id string, before, after []string) error {
+	if after == nil || slices.Equal(before, after) {
+		return nil
+	}
+	if len(before) != 0 {
+		if err := t.Exec(`DELETE FROM tracker_project_team WHERE workspace_id=$1 AND project_id=$2 AND NOT (team_id=ANY($3))`,
+			t.WorkspaceID, id, pq.Array(after)); err != nil {
+			return err
+		}
+	}
+	if len(after) == 0 {
+		return nil
+	}
+	return t.Exec(`INSERT INTO tracker_project_team (workspace_id,project_id,team_id)
+		SELECT $1,$2,unnest($3::text[]) ON CONFLICT DO NOTHING`, t.WorkspaceID, id, pq.Array(after))
 }
 
 func (t *Tx) CreateProject(input ProjectCreate, actor domain.Actor) (domain.Project, error) {
@@ -89,9 +164,15 @@ func (t *Tx) CreateProject(input ProjectCreate, actor domain.Actor) (domain.Proj
 	if err := domain.ValidateProject(item); err != nil {
 		return item, invalid(err.Error())
 	}
-	if err := t.Exec(`INSERT INTO tracker_project (id,workspace_id,name,description,color,outcome,target_date,phase)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		item.ID, t.WorkspaceID, item.Name, item.Description, item.Color, item.Outcome, item.TargetDate, item.Phase); err != nil {
+	if err := t.validateProjectCoordination(&item, input.LeadSub, input.TeamIDs); err != nil {
+		return item, err
+	}
+	if err := t.Exec(`INSERT INTO tracker_project (id,workspace_id,name,description,color,outcome,target_date,phase,lead_sub,lead_name)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10,$9))`,
+		item.ID, t.WorkspaceID, item.Name, item.Description, item.Color, item.Outcome, item.TargetDate, item.Phase, input.LeadSub, input.LeadName); err != nil {
+		return item, err
+	}
+	if err := t.replaceProjectTeams(item.ID, nil, input.TeamIDs); err != nil {
 		return item, err
 	}
 	return t.Project(item.ID)
@@ -129,10 +210,21 @@ func (t *Tx) PatchProject(id string, input ProjectPatch, actor domain.Actor) (do
 	if err := domain.ValidateProject(item); err != nil {
 		return item, invalid(err.Error())
 	}
+	if err := t.validateProjectCoordination(&item, input.LeadSub.Value, input.TeamIDs); err != nil {
+		return item, err
+	}
+	leadSub, leadName := input.LeadSub.Value, input.LeadName
+	if item.Lead != nil && (!input.LeadSub.Present || (leadSub != nil && *leadSub == item.Lead.Sub)) {
+		leadSub, leadName = &item.Lead.Sub, &item.Lead.Name
+	}
 	if err := t.Exec(`UPDATE tracker_project SET name=$3,description=$4,color=$5,
 		archived_at=CASE WHEN $6 THEN coalesce(archived_at,now()) ELSE NULL END,
-		outcome=$7,target_date=$8,phase=$9,updated_at=now() WHERE workspace_id=$1 AND id=$2`,
-		t.WorkspaceID, id, item.Name, item.Description, item.Color, item.Archived, item.Outcome, item.TargetDate, item.Phase); err != nil {
+		outcome=$7,target_date=$8,phase=$9,lead_sub=$10,lead_name=coalesce($11,$10),updated_at=now()
+		WHERE workspace_id=$1 AND id=$2`,
+		t.WorkspaceID, id, item.Name, item.Description, item.Color, item.Archived, item.Outcome, item.TargetDate, item.Phase, leadSub, leadName); err != nil {
+		return item, err
+	}
+	if err := t.replaceProjectTeams(id, item.TeamIDs, input.TeamIDs); err != nil {
 		return item, err
 	}
 	return t.Project(id)
@@ -142,12 +234,20 @@ func (t *Tx) DeleteProject(id string, actor domain.Actor) error {
 	if !domain.Can(actor, domain.DeleteProject, domain.Target{}) {
 		return httpx.Forbidden()
 	}
-	item, err := t.Project(id)
+	var issues, history bool
+	err := t.SQL.QueryRowContext(t.Context, `SELECT
+		EXISTS (SELECT 1 FROM tracker_issue WHERE workspace_id=$1 AND project_id=$2 AND deleted_at IS NULL),
+		EXISTS (SELECT 1 FROM tracker_project_update WHERE workspace_id=$1 AND project_id=$2)
+		OR EXISTS (SELECT 1 FROM tracker_milestone WHERE workspace_id=$1 AND project_id=$2)
+		FROM tracker_project WHERE workspace_id=$1 AND id=$2`, t.WorkspaceID, id).Scan(&issues, &history)
 	if err != nil {
 		return err
 	}
-	if item.IssueCount > 0 {
+	if issues {
 		return httpx.Conflict("Project has issues; archive it instead")
+	}
+	if history {
+		return httpx.Conflict("Project has reports or milestones; archive it instead")
 	}
 	// Soft-deleted issues must not prevent deletion under the RESTRICT foreign key.
 	// Their historical project activity remains intact.
@@ -157,12 +257,20 @@ func (t *Tx) DeleteProject(id string, actor domain.Actor) error {
 	return t.Exec(`DELETE FROM tracker_project WHERE workspace_id=$1 AND id=$2`, t.WorkspaceID, id)
 }
 
+func (t *Tx) projectArchived(id string) (bool, error) {
+	if !domain.ValidID(id) {
+		return false, sql.ErrNoRows
+	}
+	var archived bool
+	err := t.SQL.QueryRowContext(t.Context, `SELECT archived_at IS NOT NULL FROM tracker_project WHERE workspace_id=$1 AND id=$2`, t.WorkspaceID, id).Scan(&archived)
+	return archived, err
+}
+
 func (t *Tx) validateProjectAssignment(id *string) error {
 	if id == nil {
 		return nil
 	}
-	var archived bool
-	err := t.SQL.QueryRowContext(t.Context, `SELECT archived_at IS NOT NULL FROM tracker_project WHERE workspace_id=$1 AND id=$2`, t.WorkspaceID, *id).Scan(&archived)
+	archived, err := t.projectArchived(*id)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && archived) {
 		return &domain.FieldError{Path: "projectId", Message: "Project must be active and belong to this workspace"}
 	}

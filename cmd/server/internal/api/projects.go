@@ -25,9 +25,30 @@ func (a *API) projectGet(s *request) (any, int, error) {
 	return item, 200, err
 }
 
+// Use the same caller-scoped resolution as issue assignees, but only persist
+// the human subject and display name, never Directory contact details.
+func (a *API) projectLeadName(s *request, sub *string) (*string, error) {
+	if sub == nil {
+		return nil, nil
+	}
+	if err := domain.ValidateProjectLead(*sub); err != nil {
+		return nil, err
+	}
+	person, err := a.assignee(s, sub)
+	if err != nil {
+		return nil, err
+	}
+	return &person.Name, nil
+}
+
 func (a *API) projectCreate(s *request) (any, int, error) {
 	var input store.ProjectCreate
-	if err := decode(s, &input, "targetDate", "phase"); err != nil {
+	if err := decode(s, &input, "targetDate", "phase", "leadSub"); err != nil {
+		return nil, 0, err
+	}
+	var err error
+	input.LeadName, err = a.projectLeadName(s, input.LeadSub)
+	if err != nil {
 		return nil, 0, err
 	}
 	item, err := s.tx.CreateProject(input, s.actor)
@@ -36,7 +57,12 @@ func (a *API) projectCreate(s *request) (any, int, error) {
 
 func (a *API) projectPatch(s *request) (any, int, error) {
 	var input store.ProjectPatch
-	if err := decode(s, &input, "targetDate", "phase"); err != nil {
+	if err := decode(s, &input, "targetDate", "phase", "leadSub"); err != nil {
+		return nil, 0, err
+	}
+	var err error
+	input.LeadName, err = a.projectLeadName(s, input.LeadSub.Value)
+	if err != nil {
 		return nil, 0, err
 	}
 	item, err := s.tx.PatchProject(s.r.PathValue("id"), input, s.actor)

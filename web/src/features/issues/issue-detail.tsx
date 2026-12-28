@@ -2,7 +2,7 @@
 // and the open requests (pinned above the description, answerable in place),
 // Markdown description, bug report fields, an epic's or story's children with
 // progress, relations, attachments, timeline and comment box, with a
-// properties sidebar (responsible team, parent, estimate, sprint and, for an agent
+// properties sidebar (milestone, responsible team, parent, estimate, sprint and, for an agent
 // assignee, the person who delegated it). Title and description edits carry the
 // `updatedAt` they were made against: if someone else wrote in between, the
 // draft stays and a notice offers to load the latest version instead of
@@ -23,6 +23,7 @@ import { ActorAvatar, ActorName } from '../agents/actor'
 import { RequestCard } from '../agents/request-card'
 import { RunBlock } from '../agents/run-block'
 import { setUi } from '../ui-state'
+import { IssueMilestonePicker } from '../projects/milestone-picker'
 import { ReportFields, type ReportProblems } from '../report/report-fields'
 import { IssueTeamPicker } from '../teams/team-picker'
 import { Attachments, markdownFor, transferFiles, useUploader } from './attachments'
@@ -257,7 +258,7 @@ function IssueDetail({ identifier, variant }: { identifier: string; variant: Var
         <h2 id={`activity-${data.id}`} className="text-xs font-medium text-stone-500">
           {t('tracker.issue.activity')}
         </h2>
-        {timeline.isPending ? <Loading /> : timeline.isError ? <LoadFailed error={timeline.error} onRetry={() => void timeline.refetch()} /> : <Timeline issueId={data.id} items={items.filter((item) => !(item.kind === 'request' && item.request.state === 'open'))} />}
+        {timeline.isPending ? <Loading /> : timeline.isError ? <LoadFailed error={timeline.error} onRetry={() => void timeline.refetch()} /> : <Timeline issueId={data.id} projectId={data.projectId} items={items.filter((item) => !(item.kind === 'request' && item.request.state === 'open'))} />}
         <CommentComposer issueId={data.id} attachmentCount={attachments.length} />
       </section>
     </div>
@@ -576,6 +577,9 @@ function PropertiesBar({ issue }: { issue: Issue }) {
       <div className="w-44">
         <IssueProjectPicker issue={issue} variant="row" />
       </div>
+      <div className="w-44">
+        <IssueMilestonePicker issue={issue} />
+      </div>
       <div className="w-36">
         <TypePicker issue={issue} />
       </div>
@@ -617,6 +621,7 @@ function PropertiesSidebar({ issue }: { issue: Issue }) {
     <div className="space-y-1">
       {row(t('tracker.property.status'), <StatusPicker issue={issue} variant="row" />)}
       {row(t('tracker.project.label'), <IssueProjectPicker issue={issue} variant="row" />)}
+      {row(t('tracker.milestone.label'), <IssueMilestonePicker issue={issue} />)}
       {row(t('tracker.property.priority'), <PriorityPicker issue={issue} variant="row" />)}
       {row(t('tracker.team.label'), <IssueTeamPicker issue={issue} />)}
       {row(t('tracker.property.assignee'), <AssigneePicker issue={issue} variant="row" />)}

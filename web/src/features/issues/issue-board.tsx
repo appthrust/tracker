@@ -164,6 +164,7 @@ export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
 }
 
 function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issue: { identifier: string }) => void; rows: RowOptions }) {
+  const { t } = useText()
   const { labelById } = useReference()
   const focused = useUi((state) => state.focusedId === issue.id)
   const selected = useUi((state) => state.selectedIds.includes(issue.id))
@@ -224,13 +225,16 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
           {rows.showSprint ? <SprintPicker issue={issue} /> : null}
           {rows.showProject && issue.projectId ? <IssueProjectPicker issue={issue} /> : null}
           {issue.teamId && rows.team?.length !== 1 ? <TeamLink id={issue.teamId} /> : null}
+          {issue.milestoneId && rows.milestoneNames?.has(issue.milestoneId) ? (
+            <span className="max-w-32 truncate text-xs text-stone-600" title={t('tracker.milestone.label')}>{rows.milestoneNames.get(issue.milestoneId)}</span>
+          ) : null}
           {issue.labelIds.map((id) => {
             const label = labelById.get(id)
             return label ? <LabelPill key={id} name={label.name} color={label.color} /> : null
           })}
           {issue.report ? <span className="truncate text-[11px] text-stone-400">{issue.report.environment}</span> : null}
         </div>
-        {expanded && rows.sprintScreen && issue.type === 'story' ? <NestedWork story={issue} project={rows.project} team={rows.team} onOpen={onOpen} compact /> : null}
+        {expanded && rows.sprintScreen && issue.type === 'story' ? <NestedWork story={issue} rows={rows} onOpen={onOpen} compact /> : null}
       </div>
   )
 }

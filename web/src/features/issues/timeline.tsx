@@ -1,14 +1,16 @@
 // Activity, comments, agent runs and requests in one ascending timeline
 // (API.md `TimelineItem`), then the comment composer. Activity values follow
 // the server's encoding (status → status id, labels → label ids, project →
-// project id, team → team id, assignee → Actor, delegator → Person, parent/blocks → IssueRef,
+// project id, team → team id, milestone → milestone id, assignee → Actor, delegator → Person, parent/blocks → IssueRef,
 // attachment → Attachment, estimate → the size, sprint → SprintRef) and fall
 // back to the raw value. A delegator change made in the same write as the
 // assignment reads as part of "delegated it to …" and is not repeated. The
 // composer completes `@handle` mentions of active agents (people are not
 // mentionable).
+import { useQueries } from '@tanstack/react-query'
 import { Pencil, Trash2 } from 'lucide-react'
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { milestonesQuery } from '../../api/project-delivery'
 import { useAddComment, useDeleteComment, useEditComment } from '../../api/queries'
 import type { Activity, Agent, Comment, Label, Project, Status, Team, TimelineItem } from '../../api/tracker'
 import { useText, type Translate } from '../../i18n'
@@ -17,6 +19,7 @@ import { Avatar, Button, ConfirmDialog, formatDateTime, formatRelative, Kbd, Mar
 import { ActorAvatar, ActorName } from '../agents/actor'
 import { RequestCard } from '../agents/request-card'
 import { RunTimelineEntry } from '../agents/run-block'
+import { milestoneProjects } from '../projects/milestone-rules'
 import { MOD_KEY } from '../ui-state'
 import { markdownFor, transferFiles, useUploader } from './attachments'
 import { useReference } from './use-reference'
@@ -24,18 +27,20 @@ import { StatusIcon } from './visuals'
 
 const COMMENT_MAX_BYTES = 20_480
 
-type Names = { statusById: Map<string, Status>; labelById: Map<string, Label>; projectById: Map<string, Project>; teamById: Map<string, Team>; t: Translate }
+type Names = { statusById: Map<string, Status>; labelById: Map<string, Label>; projectById: Map<string, Project>; teamById: Map<string, Team>; milestoneName: (id: string) => string; t: Translate }
 
 /** A readable name for one activity value. */
 function valueText(value: unknown, field: Activity['field'], names: Names): string {
   if (field === 'project' && (value === null || value === undefined)) return names.t('tracker.project.none')
   if (field === 'team' && (value === null || value === undefined)) return names.t('tracker.team.none')
+  if (field === 'milestone' && (value === null || value === undefined)) return names.t('tracker.milestone.none')
   if (value === null || value === undefined || value === '') return names.t('tracker.activity.none')
   if (typeof value === 'string') {
     if (field === 'status') return names.statusById.get(value)?.name ?? value
     if (field === 'labels') return names.labelById.get(value)?.name ?? value
     if (field === 'project') return names.projectById.get(value)?.name ?? names.t('tracker.project.unknown')
     if (field === 'team') return names.teamById.get(value)?.name ?? names.t('tracker.team.unknown')
+    if (field === 'milestone') return names.milestoneName(value)
     if (field === 'priority') return names.t(`tracker.priority.${value as 'none'}`)
     if (field === 'type') return names.t(`tracker.type.${value as 'bug'}`)
     return value
@@ -110,6 +115,8 @@ function activityText(activity: Activity, names: Names): ReactNode {
       return t('tracker.activity.project', { actor, from, to })
     case 'team':
       return t('tracker.activity.team', { actor, from, to })
+    case 'milestone':
+      return t('tracker.activity.milestone', { actor, from, to })
     case 'estimate':
       return activity.to ? t('tracker.activity.estimate', { actor, to }) : t('tracker.activity.estimateCleared', { actor })
     case 'sprint':
@@ -126,10 +133,25 @@ function delegatorOfAssignment(item: TimelineItem, index: number, items: Timelin
   return items.some((other, otherIndex) => otherIndex !== index && other.kind === 'activity' && other.activity.field === 'assignee' && other.activity.createdAt === createdAt && other.activity.actor.sub === actor.sub)
 }
 
-export function Timeline({ issueId, items }: { issueId: string; items: TimelineItem[] }) {
+/** Milestone names by id, one list per project the issue was in; a deleted milestone reads as unknown. */
+function useMilestoneNames(items: readonly TimelineItem[], projectId: string | null): Names['milestoneName'] {
+  const { t } = useText()
+  const { projectById } = useReference()
+  const lists = useQueries({
+    queries: milestoneProjects(items, projectId)
+      .filter((id) => projectById.has(id))
+      .map((id) => ({ ...milestonesQuery(id), refetchInterval: false as const })),
+  })
+  const nameById = new Map(lists.flatMap((list) => (list.data ?? []).map((milestone) => [milestone.id, milestone.name] as const)))
+  const loading = lists.some((list) => list.isLoading)
+  return (id) => nameById.get(id) ?? t(loading ? 'tracker.common.loading' : 'tracker.milestone.unknown')
+}
+
+export function Timeline({ issueId, projectId, items }: { issueId: string; projectId: string | null; items: TimelineItem[] }) {
   const { t, locale } = useText()
   const { statusById, labelById, projectById, teamById } = useReference()
-  const names: Names = { statusById, labelById, projectById, teamById, t }
+  const milestoneName = useMilestoneNames(items, projectId)
+  const names: Names = { statusById, labelById, projectById, teamById, milestoneName, t }
   return (
     <ol className="space-y-3">
       {items.map((item, index) => {

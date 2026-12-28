@@ -7,13 +7,14 @@ import { agentMessages } from './agents'
 import { commonMessages } from './common'
 import { epicMessages } from './epics'
 import { issueMessages } from './issues'
+import { milestoneMessages } from './milestones'
 import { projectMessages } from './projects'
 import { reportMessages } from './report'
 import { settingsMessages } from './settings'
 import { sprintMessages } from './sprints'
 import { teamMessages } from './teams'
 
-export const catalogs: readonly DashboardMessageCatalog[] = [commonMessages, issueMessages, epicMessages, projectMessages, reportMessages, settingsMessages, sprintMessages, agentMessages, teamMessages]
+export const catalogs: readonly DashboardMessageCatalog[] = [commonMessages, issueMessages, epicMessages, projectMessages, reportMessages, settingsMessages, sprintMessages, agentMessages, teamMessages, milestoneMessages]
 
 export type MessageId =
   | keyof typeof commonMessages
@@ -25,3 +26,4 @@ export type MessageId =
   | keyof typeof sprintMessages
   | keyof typeof agentMessages
   | keyof typeof teamMessages
+  | keyof typeof milestoneMessages
