@@ -10,24 +10,24 @@
 // sprint through the story). Rows are roving-focus targets for J/K; clicking
 // a row (or Enter) opens the side panel, the title link opens the full page
 // with a modifier click.
-import { MessageSquare, Paperclip, Plus } from 'lucide-react'
+import { ChevronDown, ChevronRight, MessageSquare, Paperclip, Plus } from 'lucide-react'
 import { useState, type MouseEvent } from 'react'
-import type { GroupBy, IssueSummary, Status } from '../../api/tracker'
+import type { GroupBy, IssueSummary } from '../../api/tracker'
 import { useText } from '../../i18n'
-import { levelOf, NO_GROUP, type IssueSection } from '../../model/issues'
+import { levelOf } from '../../model/issues'
 import { isSprintSection } from '../../model/sprints'
 import { paths } from '../../routes/paths'
 import { cn, formatDate, HrefLink } from '../../ui'
 import { OpenRequestMarker, RunLine } from '../agents/run-status'
 import { EstimateBadge } from '../sprints/sprint-ui'
 import { SprintHeading, useSprintMove } from '../sprints/sprint-sections'
-import { setUi, useUi } from '../ui-state'
+import { setUi, uiStore, useUi } from '../ui-state'
 import { GroupHeading } from './hierarchy'
+import { PageControls, useIssuePages, type PagedSection } from './issue-pages'
+import { IssueSlot } from './issue-window'
 import { AssigneePicker, EstimatePicker, IssueProjectPicker, LabelsPicker, PriorityPicker, SprintPicker, StatusPicker } from './properties'
 import { useReference } from './use-reference'
 import { ProgressBar, StatusIcon, TypeIcon } from './visuals'
-
-export type IssueGroup = { status: Status; issues: IssueSummary[] }
 
 /** Drag payload of a row or card (its id). */
 export const DRAG_TYPE = 'application/x-tracker-issue'
@@ -35,91 +35,97 @@ export const DRAG_TYPE = 'application/x-tracker-issue'
 /** A modified or middle click keeps the browser's own link behavior (new tab, copy). */
 export const isPlainClick = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 
-/** What rows show: the project chip while the list spans projects, the sprint chip while it spans sprints, and the work nested under member stories (story id → its work items). */
-export type RowOptions = { showProject: boolean; showSprint: boolean; nested?: ReadonlyMap<string, IssueSummary[]> }
+/** A sprint member story can disclose its work within the selected projects. */
+export type RowOptions = { showProject: boolean; showSprint: boolean; sprintScreen: boolean; project?: string[] }
 
 /** What a grouped list or board needs from its page: the grouping, which sections are closed, and the open/new actions. */
 export type GroupedProps = {
   groupBy: Exclude<GroupBy, 'none'>
-  isCollapsed: (key: string) => boolean
-  onToggle: (key: string) => void
-  onOpen: (issue: { identifier: string }) => void
+  onToggle: (section: PagedSection) => void
   /** New issue in a section: its epic/story becomes the parent, its sprint the sprint (none for "No epic/story" and the backlog). */
-  onNewInGroup: (section: IssueSection) => void
-  rows: RowOptions
+  onNewInGroup: (section: PagedSection) => void
+}
+
+type OpenIssue = (issue: { identifier: string }) => void
+
+/** Only the heading presents scoped progress; actions keep the actual parent summary. */
+export function SectionHeading({ section, grouped, onOpen, variant }: { section: PagedSection; grouped: GroupedProps; onOpen: OpenIssue; variant: 'section' | 'lane' }) {
+  const heading = {
+    count: section.count,
+    collapsed: section.collapsed,
+    onToggle: () => grouped.onToggle(section),
+    onNew: () => grouped.onNewInGroup(section),
+    variant,
+  }
+  if (grouped.groupBy === 'sprint') {
+    return isSprintSection(section) ? <SprintHeading section={section} scope={section.progress.points.total} {...heading} /> : null
+  }
+  const scoped = section.header ? { ...section, header: { ...section.header, progress: section.progress } } : section
+  return <GroupHeading section={scoped} groupBy={grouped.groupBy} onOpen={onOpen} {...heading} />
 }
 
 /** Sections by epic, story or sprint; an empty "No epic/story" section is left out (the backlog stays as a drop target). */
-export function GroupedIssueList({ sections, groupBy, isCollapsed, onToggle, onOpen, onNewInGroup, rows }: GroupedProps & { sections: IssueSection[] }) {
+export function GroupedIssueList({ sections, grouped, onOpen, rows }: { sections: PagedSection[]; grouped: GroupedProps; onOpen: OpenIssue; rows: RowOptions }) {
   const move = useSprintMove()
   const [over, setOver] = useState<string | null>(null)
-  const bySprint = groupBy === 'sprint'
+  const bySprint = grouped.groupBy === 'sprint'
   return (
     <div className="pb-24">
-      {sections
-        .filter((section) => bySprint || section.key !== NO_GROUP || section.issues.length > 0)
-        .map((section) => {
-          const collapsed = isCollapsed(section.key)
-          const heading = {
-            count: section.issues.length,
-            collapsed,
-            onToggle: () => onToggle(section.key),
-            onNew: () => onNewInGroup(section),
-            variant: 'section' as const,
+      {sections.map((section) => (
+        <section
+          key={section.key}
+          aria-label={section.header ? `${section.header.identifier} ${section.header.title}` : section.sprint?.name}
+          onDragOver={
+            bySprint
+              ? (event) => {
+                  if (!event.dataTransfer.types.includes(DRAG_TYPE)) return
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = 'move'
+                  setOver(section.key)
+                }
+              : undefined
           }
-          return (
-            <section
-              key={section.key}
-              aria-label={section.header ? `${section.header.identifier} ${section.header.title}` : isSprintSection(section) && section.sprint ? section.sprint.name : undefined}
-              onDragOver={
-                bySprint
-                  ? (event) => {
-                      if (!event.dataTransfer.types.includes(DRAG_TYPE)) return
-                      event.preventDefault()
-                      event.dataTransfer.dropEffect = 'move'
-                      setOver(section.key)
-                    }
-                  : undefined
-              }
-              onDragLeave={bySprint ? (event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setOver((current) => (current === section.key ? null : current)) : undefined}
-              onDrop={
-                bySprint && isSprintSection(section)
-                  ? (event) => {
-                      event.preventDefault()
-                      setOver(null)
-                      const id = event.dataTransfer.getData(DRAG_TYPE)
-                      const issue = sections.flatMap((candidate) => candidate.issues).find((candidate) => candidate.id === id)
-                      if (issue) move(issue, section)
-                    }
-                  : undefined
-              }
-              className={cn(over === section.key && 'bg-accent-soft/50 ring-1 ring-accent-line ring-inset')}
-            >
-              {bySprint && isSprintSection(section) ? (
-                <SprintHeading section={section} {...heading} />
-              ) : groupBy !== 'sprint' ? (
-                <GroupHeading section={section} groupBy={groupBy} onOpen={onOpen} {...heading} />
-              ) : null}
-              <ul id={`group-rows-${section.key}`} hidden={collapsed} className={cn(bySprint && section.issues.length === 0 && 'min-h-6')}>
-                {collapsed ? null : section.issues.map((issue) => <IssueRow key={issue.id} issue={issue} onOpen={onOpen} rows={rows} draggable={bySprint} />)}
-              </ul>
-            </section>
-          )
-        })}
+          onDragLeave={bySprint ? (event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setOver((current) => (current === section.key ? null : current)) : undefined}
+          onDrop={
+            bySprint && isSprintSection(section)
+              ? (event) => {
+                  event.preventDefault()
+                  setOver(null)
+                  const id = event.dataTransfer.getData(DRAG_TYPE)
+                  const issue = uiStore.state.context.find((candidate) => candidate.id === id)
+                  if (issue) move(issue, section)
+                }
+              : undefined
+          }
+          className={cn(over === section.key && 'bg-accent-soft/50 ring-1 ring-accent-line ring-inset')}
+        >
+          <SectionHeading section={section} grouped={grouped} onOpen={onOpen} variant="section" />
+          <div id={`group-rows-${section.key}`} hidden={section.collapsed} className={cn(bySprint && !section.count && 'min-h-6')}>
+            <ul>
+              {section.issues.map((issue, index) => (
+                <IssueSlot key={issue.id} issue={issue} index={index} count={section.count}>
+                  <IssueRow issue={issue} onOpen={onOpen} rows={rows} draggable={bySprint} />
+                </IssueSlot>
+              ))}
+            </ul>
+            <PageControls page={section.page} />
+          </div>
+        </section>
+      ))}
     </div>
   )
 }
 
-export function IssueList({ groups, onOpen, onNewIssue, rows }: { groups: IssueGroup[]; onOpen: (issue: { identifier: string }) => void; onNewIssue: (statusId: string) => void; rows: RowOptions }) {
+export function IssueList({ section, onOpen, onNewIssue, rows }: { section: PagedSection; onOpen: (issue: { identifier: string }) => void; onNewIssue: (statusId: string) => void; rows: RowOptions }) {
   const { t } = useText()
   return (
     <div className="pb-24">
-      {groups.map(({ status, issues }) => (
+      {section.columns.map(({ status, count, issues }) => issues.length > 0 && (
         <section key={status.id} aria-labelledby={`group-${status.id}`}>
           <h2 id={`group-${status.id}`} className="sticky top-0 z-[1] flex h-9 items-center gap-2 border-y border-line bg-stone-50/95 px-4 text-[13px] font-medium text-stone-700 backdrop-blur sm:px-6">
             <StatusIcon status={status} />
             <span>{status.name}</span>
-            <span className="text-stone-400 tabular-nums">{issues.length}</span>
+            <span className="text-stone-400 tabular-nums">{count}</span>
             <button
               type="button"
               aria-label={t('tracker.list.newInStatus', { status: status.name })}
@@ -131,12 +137,15 @@ export function IssueList({ groups, onOpen, onNewIssue, rows }: { groups: IssueG
             </button>
           </h2>
           <ul>
-            {issues.map((issue) => (
-              <IssueRow key={issue.id} issue={issue} onOpen={onOpen} rows={rows} />
+            {issues.map((issue, index) => (
+              <IssueSlot key={issue.id} issue={issue} index={index} count={count}>
+                <IssueRow issue={issue} onOpen={onOpen} rows={rows} />
+              </IssueSlot>
             ))}
           </ul>
         </section>
       ))}
+      <PageControls page={section.page} />
     </div>
   )
 }
@@ -145,11 +154,10 @@ function IssueRow({ issue, onOpen, rows, draggable = false }: { issue: IssueSumm
   const { t, locale } = useText()
   const focused = useUi((state) => state.focusedId === issue.id)
   const selected = useUi((state) => state.selectedIds.includes(issue.id))
-  const [dragging, setDragging] = useState(false)
   const toggle = () => setUi((state) => ({ selectedIds: state.selectedIds.includes(issue.id) ? state.selectedIds.filter((id) => id !== issue.id) : [...state.selectedIds, issue.id] }))
-  const nested = rows.nested?.get(issue.id) ?? []
+  const [expanded, setExpanded] = useState(false)
   return (
-    <li>
+    <>
       <div
         data-issue-row={issue.id}
         tabIndex={focused ? 0 : -1}
@@ -162,11 +170,9 @@ function IssueRow({ issue, onOpen, rows, draggable = false }: { issue: IssueSumm
                 event.dataTransfer.setData(DRAG_TYPE, issue.id)
                 event.dataTransfer.setData('text/plain', issue.identifier)
                 event.dataTransfer.effectAllowed = 'move'
-                setDragging(true)
               }
             : undefined
         }
-        onDragEnd={draggable ? () => setDragging(false) : undefined}
         onFocus={(event) => {
           if (event.target === event.currentTarget) setUi({ focusedId: issue.id })
         }}
@@ -176,11 +182,10 @@ function IssueRow({ issue, onOpen, rows, draggable = false }: { issue: IssueSumm
           onOpen(issue)
         }}
         className={cn(
-          'group relative flex h-10 cursor-default items-center gap-1 border-b border-stone-100 pr-3 pl-2 text-[13px] hover:bg-stone-50 focus:outline-none sm:pr-6 sm:pl-4',
+          'group relative flex h-10 scroll-mt-12 cursor-default items-center gap-1 border-b border-stone-100 pr-3 pl-2 text-[13px] hover:bg-stone-50 focus:outline-none sm:pr-6 sm:pl-4',
           focused && 'bg-stone-50 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent',
           selected && 'bg-accent-soft/60 hover:bg-accent-soft',
-          draggable && 'cursor-grab active:cursor-grabbing',
-          dragging && 'opacity-50'
+          draggable && 'cursor-grab active:cursor-grabbing'
         )}
       >
         <label className={cn('flex size-6 shrink-0 items-center justify-center rounded', !selected && 'opacity-0 group-hover:opacity-100 focus-within:opacity-100')}>
@@ -190,6 +195,7 @@ function IssueRow({ issue, onOpen, rows, draggable = false }: { issue: IssueSumm
         <PriorityPicker issue={issue} />
         <span className="w-16 shrink-0 truncate font-mono text-xs text-stone-500 tabular-nums">{issue.identifier}</span>
         <StatusPicker issue={issue} />
+        {rows.sprintScreen && issue.type === 'story' ? <WorkToggle story={issue} expanded={expanded} onToggle={() => setExpanded(!expanded)} /> : null}
         {levelOf(issue.type) > 0 ? (
           <span className="ml-1 flex shrink-0 items-center" title={t(`tracker.type.${issue.type}`)}>
             <TypeIcon type={issue.type} />
@@ -237,18 +243,39 @@ function IssueRow({ issue, onOpen, rows, draggable = false }: { issue: IssueSumm
         </time>
         <AssigneePicker issue={issue} />
       </div>
-      {nested.length > 0 ? <NestedWork story={issue} items={nested} onOpen={onOpen} /> : null}
-    </li>
+      {expanded && rows.sprintScreen && issue.type === 'story' ? <NestedWork story={issue} project={rows.project} onOpen={onOpen} /> : null}
+    </>
   )
 }
 
-/** The work items under a member story: status, identifier, title, size; their sprint is the story's, so there is no sprint control. */
-export function NestedWork({ story, items, onOpen, compact = false }: { story: IssueSummary; items: IssueSummary[]; onOpen: (issue: { identifier: string }) => void; compact?: boolean }) {
+export function WorkToggle({ story, expanded, onToggle }: { story: IssueSummary; expanded: boolean; onToggle: () => void }) {
+  const { t } = useText()
+  const name = t('tracker.sprint.nestedLabel', { identifier: story.identifier })
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      aria-controls={expanded ? `work-${story.id}` : undefined}
+      aria-label={expanded ? t('tracker.group.collapse', { name }) : t('tracker.group.expand', { name })}
+      title={name}
+      onClick={onToggle}
+      className="flex size-6 shrink-0 items-center justify-center rounded text-stone-500 hover:bg-stone-200/60 hover:text-stone-900"
+    >
+      {expanded ? <ChevronDown aria-hidden className="size-4" /> : <ChevronRight aria-hidden className="size-4" />}
+    </button>
+  )
+}
+
+/** A member story's work is in the sprint through the story, not through its own sprint facet. */
+export function NestedWork({ story, project, onOpen, compact = false }: { story: IssueSummary; project?: string[]; onOpen: (issue: { identifier: string }) => void; compact?: boolean }) {
   const { t } = useText()
   const { statusById } = useReference()
+  const page = useIssuePages({ story: [story.id], project }, 'number')
   return (
-    <ul aria-label={t('tracker.sprint.nestedLabel', { identifier: story.identifier })} className={cn(compact ? 'mt-2 space-y-0.5 border-t border-stone-100 pt-1.5' : 'border-b border-stone-100 bg-stone-50/40 py-1')}>
-      {items.map((child) => (
+    <div id={`work-${story.id}`} className={cn(compact ? 'mt-2 border-t border-stone-100 pt-1.5' : 'border-b border-stone-100 bg-stone-50/40 py-1')}>
+      {!page.isPending && !page.error && !page.items.length ? <p className={cn('text-xs text-stone-500', !compact && 'pl-14')}>{t('tracker.list.noNestedWork')}</p> : null}
+      <ul aria-label={t('tracker.sprint.nestedLabel', { identifier: story.identifier })} className={cn(compact && 'space-y-0.5')}>
+      {page.items.map((child) => (
         <li key={child.id} className={cn('flex items-center gap-1.5 text-xs', compact ? 'h-6' : 'h-8 pr-3 pl-14 sm:pr-6 sm:pl-[4.5rem]')}>
           <StatusIcon status={statusById.get(child.statusId)} />
           <span className="shrink-0 font-mono text-stone-500 tabular-nums">{child.identifier}</span>
@@ -273,6 +300,8 @@ export function NestedWork({ story, items, onOpen, compact = false }: { story: I
           )}
         </li>
       ))}
-    </ul>
+      </ul>
+      <PageControls page={page} />
+    </div>
   )
 }

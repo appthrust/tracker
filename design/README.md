@@ -195,7 +195,7 @@ not a prerequisite.
 
 ## UI
 
-- Routes: `/` (list, default view "All issues"), `/board`, `/views/<id>`,
+- Routes: `/` (daily work), `/issues` (all issues), `/board`, `/views/<id>`,
   `/issues/<identifier>` (full page; also opens as a side panel from list),
   `/report` (bug report form), `/settings/{workspace,statuses,labels}`.
 - Keyboard: `C` new issue, `Shift+R` report bug, `Cmd/Ctrl+K` palette
@@ -209,8 +209,11 @@ not a prerequisite.
   priority. Creates `type=bug` and lands on the issue.
 - Copy via `@appthrust/platform-dashboard-i18n` conventions: Japanese and
   English, language from the Dashboard preference as Memo does.
-- Freshness: TanStack Query with optimistic updates and 15 s refetch on
-  focus/interval. No websockets in v1.
+- The home page separates requests, started work and high-priority candidates.
+  Older `/?filter=…` and `/?issue=…` links still lead to the issue list.
+  `/epics` loads scoped progress first and fetches work on expansion.
+- Freshness: TanStack Query with optimistic updates, issue event polling
+  and periodic reconciliation. No websockets in v1.
 
 ### Issue panel tabs (v0.1.17)
 

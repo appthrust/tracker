@@ -1,17 +1,30 @@
 // Read-model loading and writes (React Query). Every query is a
 // `queryOptions()` / `infiniteQueryOptions()` factory so route loaders
 // (`ensureQueryData`) and components share one key and fetcher. Freshness:
-// every query refetches every 15 s while the tab is visible and on window
-// focus (no push in v1) — the inbox, live runs on cards and the run block
-// included. Issue edits (status, priority, assignee, labels,
+// the authenticated shell polls one event cursor for all issue collections.
+// Reference data, the inbox and issue details retain the 15 s interval.
+// Issue edits (status, priority, assignee, labels,
 // project, parent, …) are optimistic: lists and the open issue change at once
 // and roll back on failure. Sprints, burndown and velocity share one key
 // prefix, refreshed by every issue write (estimates, statuses and membership
 // move the ledger). Agent work (answers, canceled runs) refreshes issues,
 // timelines, the inbox and the agents list together.
-import { infiniteQueryOptions, QueryClient, queryOptions, useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query'
+import { infiniteQueryOptions, QueryClient, queryOptions, useMutation, useQuery, useQueryClient, type Query } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { compactFilter, levelOf } from '../model/issues'
 import { sprintRef } from '../model/sprints'
+import {
+  cachedIssue,
+  collectionRefresh,
+  findRow,
+  invalidateIssueActivity,
+  invalidateIssueCollections,
+  isIssueCollection,
+  issueEventsQuery,
+  primeIssueCursor,
+  type IssueChange,
+  type IssueLists,
+} from './issue-refresh'
 import {
   trackerApi,
   TrackerApiError,
@@ -26,6 +39,7 @@ import {
   type InboxAck,
   type Issue,
   type IssuePage,
+  type IssueRef,
   type IssueSummary,
   type Label,
   type LabelColor,
@@ -88,33 +102,71 @@ export const burndownQuery = (id: string, unit: Unit, project?: string | null) =
   queryOptions({ queryKey: [...SPRINTS_KEY, 'burndown', id, unit, project ?? null], queryFn: () => trackerApi.sprints.burndown(id, { unit, project }) })
 export const velocityQuery = (unit: Unit, project?: string | null) => queryOptions({ queryKey: [...SPRINTS_KEY, 'velocity', unit, project ?? null], queryFn: () => trackerApi.velocity({ unit, project }) })
 
-/** Lists load the server maximum per page; "もっと見る" fetches the next cursor page. */
-export const ISSUE_PAGE_SIZE = 200
+/** One observer in the authenticated shell. Route/filter changes keep the
+ * workspace cursor; a different workspace or caller must not reuse old rows. */
+export function useIssueRefresh() {
+  const client = useQueryClient()
+  const { data: workspace } = useQuery({ ...workspaceQuery, enabled: false, select: (value) => value.id })
+  const { data: viewer } = useQuery({ ...meQuery, enabled: false, select: (value) => value.sub })
+  const previous = useRef({ workspace, viewer })
+  useEffect(() => {
+    if (!workspace || !viewer) return
+    if (previous.current.workspace !== workspace || previous.current.viewer !== viewer) {
+      previous.current = { workspace, viewer }
+      void client.resetQueries({ predicate: (query) => isIssueCollection(query) || (query.queryKey[0] === 'tracker' && query.queryKey[1] === 'issue') })
+    }
+  }, [client, viewer, workspace])
+  useQuery({
+    ...issueEventsQuery(workspace ?? '', viewer ?? ''),
+    enabled: Boolean(workspace && viewer),
+    refetchInterval: REFETCH_INTERVAL_MS,
+    notifyOnChangeProps: [],
+  })
+}
+
+/** Ordinary lists page through the matching rows; exhaustive pickers use the server maximum. */
+export const ISSUE_PAGE_SIZE = 50
+const EXHAUSTIVE_PAGE_SIZE = 200
 
 export const issuesQuery = (filter: Filter, sort: Sort) => {
   const compact = compactFilter(filter)
   return infiniteQueryOptions({
+    ...collectionRefresh,
     queryKey: [...ISSUES_KEY, compact, sort],
-    queryFn: ({ pageParam }) => trackerApi.issues.list({ filter: compact, sort, cursor: pageParam, limit: ISSUE_PAGE_SIZE }),
+    queryFn: async ({ client, pageParam }) => {
+      await primeIssueCursor(client)
+      return trackerApi.issues.list({ filter: compact, sort, cursor: pageParam, limit: ISSUE_PAGE_SIZE })
+    },
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextCursor,
   })
 }
 
-/**
- * Every matching issue, following `nextCursor` to the end: grouped lists and
- * boards and the epics overview need complete groups and counts (a page holds
- * at most the 200 most recent).
- */
+/** First page only, e.g. the home queues. */
+export const issuePreviewQuery = (filter: Filter, sort: Sort, limit: number) => {
+  const compact = compactFilter(filter)
+  return queryOptions({
+    ...collectionRefresh,
+    queryKey: [...ISSUES_KEY, 'preview', compact, sort, limit],
+    queryFn: async ({ client }) => {
+      await primeIssueCursor(client)
+      return trackerApi.issues.list({ filter: compact, sort, limit })
+    },
+  })
+}
+
+/** Explicitly exhaustive reads, e.g. hierarchy pickers and sprint dialogs. */
 export const allIssuesQuery = (filter: Filter, sort: Sort) => {
   const compact = compactFilter(filter)
   return queryOptions({
+    ...collectionRefresh,
     queryKey: [...ISSUES_KEY, 'all', compact, sort],
-    queryFn: async (): Promise<IssuePage> => {
+    queryFn: async ({ client }): Promise<IssuePage> => {
+      await primeIssueCursor(client)
       const items: IssueSummary[] = []
       let cursor: string | null = null
       do {
-        const page: IssuePage = await trackerApi.issues.list({ filter: compact, sort, cursor, limit: ISSUE_PAGE_SIZE })
+        const page: IssuePage = await trackerApi.issues.list({ filter: compact, sort, cursor, limit: EXHAUSTIVE_PAGE_SIZE })
         items.push(...page.items)
         cursor = page.nextCursor
       } while (cursor)
@@ -129,20 +181,16 @@ export const storiesQuery = allIssuesQuery({ type: ['story'] }, 'number')
 /** An issue's direct children with their types (hierarchy checks, the epic/story child list). */
 export const childrenQuery = (issueId: string) => allIssuesQuery({ parent: issueId }, 'number')
 
-/** The sidebar's open count for "Reported by me" reads one capped page; a next cursor means "more than the cap". */
-export const REPORTED_OPEN_CAP = 99
-export const reportedOpenQuery = queryOptions({
-  queryKey: [...ISSUES_KEY, 'reported-open'],
-  queryFn: () => trackerApi.issues.list({ filter: { reporter: ['me'], category: ['backlog', 'unstarted', 'started'] }, limit: REPORTED_OPEN_CAP }),
-})
-
 /** Issue search for the palette and relation pickers (title/identifier words). */
 export const issueSearchQuery = (q: string) =>
   queryOptions({
+    ...collectionRefresh,
     queryKey: [...ISSUES_KEY, 'search', q.trim()],
-    queryFn: () => trackerApi.issues.list({ filter: q.trim() ? { q: q.trim() } : {}, sort: 'updated', limit: 20 }),
+    queryFn: async ({ client }) => {
+      await primeIssueCursor(client)
+      return trackerApi.issues.list({ filter: q.trim() ? { q: q.trim() } : {}, sort: 'updated', limit: 20 })
+    },
     staleTime: 10_000,
-    refetchInterval: false,
   })
 
 /** `APT-12` (normalized to upper case) or ULID. */
@@ -200,13 +248,23 @@ export function applyIssuePatch<T extends IssueSummary>(issue: T, input: UpdateI
   return next
 }
 
-type IssueLists = InfiniteData<IssuePage, string | null> | IssuePage
+const listsContaining = (id: string) => ({
+  queryKey: ISSUES_KEY,
+  predicate: (query: Query) => Boolean(findRow(query.state.data as IssueLists | undefined, (row) => row.id === id)),
+})
+const detailsContaining = (id: string) => ({ queryKey: ISSUE_KEY, predicate: (query: Query) => (query.state.data as Issue | undefined)?.id === id })
 
 /** Writes `update` into every cached list (paged or loaded whole) and the cached issue detail with this id. */
 function patchCaches(client: QueryClient, id: string, update: <T extends IssueSummary>(issue: T) => T) {
-  const patchPage = (page: IssuePage) => ({ ...page, items: page.items.map((item) => (item.id === id ? update(item) : item)) })
-  client.setQueriesData<IssueLists>({ queryKey: ISSUES_KEY }, (data) => (!data ? data : 'pages' in data ? { ...data, pages: data.pages.map(patchPage) } : 'items' in data ? patchPage(data) : data))
-  client.setQueriesData<Issue>({ queryKey: ISSUE_KEY }, (data) => (data && data.id === id ? update(data) : data))
+  const patchPage = (page: IssuePage) => {
+    const index = page.items.findIndex((item) => item.id === id)
+    if (index === -1) return page
+    const items = page.items.slice()
+    items[index] = update(items[index])
+    return { ...page, items }
+  }
+  client.setQueriesData<IssueLists>(listsContaining(id), (data) => (!data ? data : 'pages' in data ? { ...data, pages: data.pages.map(patchPage) } : patchPage(data)))
+  client.setQueriesData<Issue>(detailsContaining(id), (data) => (data ? update(data) : data))
 }
 
 /** `assignee`: the picked actor for display; `delegator`: who the agent will answer to (the signed-in person) when the pick is an agent. */
@@ -217,12 +275,13 @@ export function useUpdateIssue() {
   return useMutation({
     mutationFn: ({ id, input }: IssueEdit) => trackerApi.issues.update(id, input),
     onMutate: async ({ id, input, assignee, parent, delegator }) => {
-      await Promise.all([client.cancelQueries({ queryKey: ISSUES_KEY }), client.cancelQueries({ queryKey: ISSUE_KEY })])
-      const lists = client.getQueriesData<IssueLists>({ queryKey: ISSUES_KEY })
-      const details = client.getQueriesData<Issue>({ queryKey: ISSUE_KEY })
+      await Promise.all([client.cancelQueries(listsContaining(id)), client.cancelQueries(detailsContaining(id))])
+      const lists = client.getQueriesData<IssueLists>(listsContaining(id))
+      const details = client.getQueriesData<Issue>(detailsContaining(id))
+      const before = cachedIssue(client, id)
       const picked = input.sprintId ? client.getQueryData<Sprint[]>(sprintsQuery.queryKey)?.find((sprint) => sprint.id === input.sprintId) : undefined
       patchCaches(client, id, (issue) => applyIssuePatch(issue, input, assignee, parent, picked ? sprintRef(picked) : undefined, delegator))
-      return { lists, details }
+      return { lists, details, before }
     },
     onError: (_error, _edit, snapshot) => {
       for (const [key, data] of [...(snapshot?.lists ?? []), ...(snapshot?.details ?? [])]) client.setQueryData(key, data)
@@ -231,8 +290,8 @@ export function useUpdateIssue() {
       const { description: _description, children: _children, blocks: _blocks, blockedBy: _blockedBy, ...summary } = issue
       patchCaches(client, issue.id, (cached) => ('description' in cached ? ({ ...cached, ...issue } as typeof cached) : ({ ...cached, ...summary } as typeof cached)))
     },
-    onSettled: (_issue, _error, { id, input }) => {
-      void client.invalidateQueries({ queryKey: ISSUES_KEY })
+    onSettled: (issue, _error, { id, input }, snapshot) => {
+      void invalidateIssueCollections(client, issue ? [{ id, before: snapshot?.before, after: issue }] : undefined)
       void client.invalidateQueries({ queryKey: ISSUE_KEY })
       void client.invalidateQueries({ queryKey: [...TRACKER_KEY, 'timeline', id] })
       // Project and status changes move the per-project counts.
@@ -257,9 +316,9 @@ export function useUpdateIssues() {
   }
 }
 
-const invalidateIssues = (client: QueryClient) =>
+const invalidateIssues = (client: QueryClient, changes?: IssueChange[]) =>
   Promise.all([
-    client.invalidateQueries({ queryKey: ISSUES_KEY }),
+    invalidateIssueCollections(client, changes),
     client.invalidateQueries({ queryKey: ISSUE_KEY }),
     client.invalidateQueries({ queryKey: workspaceQuery.queryKey }),
     client.invalidateQueries({ queryKey: projectsQuery.queryKey }),
@@ -272,14 +331,17 @@ export function useCreateIssue() {
     mutationFn: (input: CreateIssueInput) => trackerApi.issues.create(input),
     onSuccess: (issue) => {
       client.setQueryData(issueQuery(issue.identifier).queryKey, issue)
-      void invalidateIssues(client)
+      void invalidateIssues(client, [{ id: issue.id, before: null, after: issue }])
     },
   })
 }
 
 export function useDeleteIssue() {
   const client = useQueryClient()
-  return useMutation({ mutationFn: (id: string) => trackerApi.issues.remove(id), onSuccess: () => void invalidateIssues(client) })
+  return useMutation({
+    mutationFn: (id: string) => trackerApi.issues.remove(id),
+    onSuccess: (_, id) => void invalidateIssues(client, [{ id, before: cachedIssue(client, id), after: null }]),
+  })
 }
 
 /** Comment/attachment writes refresh the timeline and the counts shown on rows. */
@@ -289,7 +351,7 @@ function useIssueChildMutation<V, R>(issueId: string, mutationFn: (variables: V)
     mutationFn,
     onSettled: () => {
       void client.invalidateQueries({ queryKey: timelineQuery(issueId).queryKey })
-      void client.invalidateQueries({ queryKey: ISSUES_KEY })
+      void invalidateIssueActivity(client, issueId)
       void client.invalidateQueries({ queryKey: ISSUE_KEY })
     },
   })
@@ -350,7 +412,7 @@ export function useLabelMutations() {
   const client = useQueryClient()
   const onSuccess = () => {
     void client.invalidateQueries({ queryKey: labelsQuery.queryKey })
-    void client.invalidateQueries({ queryKey: ISSUES_KEY })
+    void invalidateIssueCollections(client)
   }
   return {
     create: useMutation({ mutationFn: (input: { name: string; color: LabelColor }) => trackerApi.labels.create(input), onSuccess }),
@@ -385,7 +447,7 @@ export function useProjectMutations() {
 /** Sprint writes refresh every sprint, chart and issue list (start re-dates; close and delete move members). */
 export function useSprintMutations() {
   const client = useQueryClient()
-  const onSuccess = () => void Promise.all([client.invalidateQueries({ queryKey: SPRINTS_KEY }), client.invalidateQueries({ queryKey: ISSUES_KEY }), client.invalidateQueries({ queryKey: ISSUE_KEY })])
+  const onSuccess = () => void Promise.all([client.invalidateQueries({ queryKey: SPRINTS_KEY }), invalidateIssueCollections(client), client.invalidateQueries({ queryKey: ISSUE_KEY })])
   return {
     create: useMutation({
       mutationFn: (input: CreateSprintInput) => trackerApi.sprints.create(input),
@@ -405,9 +467,9 @@ export function useSprintMutations() {
 // --- agents and their work -------------------------------------------------------
 
 /** Answers, withdrawals and canceled runs move issues (status, run, request counts), timelines, the inbox and agents' counts. */
-const invalidateAgentWork = (client: QueryClient) =>
+const invalidateAgentWork = (client: QueryClient, issue?: IssueRef) =>
   Promise.all([
-    client.invalidateQueries({ queryKey: ISSUES_KEY }),
+    issue ? invalidateIssueActivity(client, issue.id, issue.statusId) : invalidateIssueCollections(client),
     client.invalidateQueries({ queryKey: ISSUE_KEY }),
     client.invalidateQueries({ queryKey: [...TRACKER_KEY, 'timeline'] }),
     client.invalidateQueries({ queryKey: INBOX_KEY }),
@@ -423,18 +485,18 @@ export function useAnswerRequest() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: ({ id, input, idempotencyKey }: AnswerEdit) => trackerApi.requests.answer(id, input, idempotencyKey),
-    onSettled: () => void invalidateAgentWork(client),
+    onSettled: (request) => void invalidateAgentWork(client, request?.issue),
   })
 }
 
 export function useWithdrawRequest() {
   const client = useQueryClient()
-  return useMutation({ mutationFn: (id: string) => trackerApi.requests.withdraw(id), onSettled: () => void invalidateAgentWork(client) })
+  return useMutation({ mutationFn: (id: string) => trackerApi.requests.withdraw(id), onSettled: (request) => void invalidateAgentWork(client, request?.issue) })
 }
 
 export function useCancelRun() {
   const client = useQueryClient()
-  return useMutation({ mutationFn: (id: string) => trackerApi.runs.cancel(id), onSettled: () => void invalidateAgentWork(client) })
+  return useMutation({ mutationFn: (id: string) => trackerApi.runs.cancel(id), onSettled: (run) => void invalidateAgentWork(client, run?.issue) })
 }
 
 /** Acknowledging drops the items from the inbox at once; a failure brings them back. */

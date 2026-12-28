@@ -51,6 +51,34 @@ describe('tracker API client', () => {
     expect(issueSearch({ filter: {} })).toBe('')
   })
 
+  test('a scoped tree keeps out-of-project headers, counts sub-tasks, and separates direct work from story work', async () => {
+    const { api } = mockApi()
+    const project = await api.projects.create({ name: 'Scoped tree', color: 'blue' })
+    const epic = await api.issues.create({ title: 'Outcome', type: 'epic' })
+    const story = await api.issues.create({ title: 'Story', type: 'story', parentId: epic.id })
+    const task = await api.issues.create({ title: 'Root task', type: 'task', parentId: story.id })
+    const done = (await api.statuses.list()).find((s) => s.category === 'completed')!
+    const canceled = (await api.statuses.list()).find((s) => s.category === 'canceled')!
+    const scoped = { type: 'task' as const, projectId: project.id }
+    await api.issues.create({ ...scoped, title: 'Completed sub-task', parentId: task.id, statusId: done.id, estimate: 'M' })
+    await api.issues.create({ ...scoped, title: 'Dropped', parentId: epic.id, statusId: canceled.id })
+    const filter = { project: [project.id] }
+    const groups = await api.issues.groups('epic', filter)
+    expect(groups).toMatchObject([{
+      key: epic.id, header: { id: epic.id, progress: { total: 2 } }, count: 2,
+      byStatus: { [done.id]: 1, [canceled.id]: 1 },
+      progress: { total: 1, completed: 1, points: { total: 3, completed: 3 } },
+    }])
+    expect(await api.issues.groups('story', { ...filter, epic: [epic.id] })).toMatchObject([
+      { key: story.id, header: { id: story.id }, count: 1, progress: { completed: 1 } },
+      { key: 'none', header: null, count: 1, progress: { total: 0 } },
+    ])
+    expect(await api.issues.groups('sprint', filter)).toMatchObject([{ key: 'none', count: 2, progress: { total: 1 } }])
+    const statuses = await api.issues.groups('status', { ...filter, reporter: ['me'], category: ['completed'] })
+    expect(statuses).toMatchObject([{ key: done.id, header: null, count: 1, byStatus: { [done.id]: 1 } }])
+    expect(await api.issues.groups('epic', { ...filter, category: ['started'] })).toEqual([])
+  })
+
   test('the reporter filter travels as JSON, survives the page URL, and a bad one is a field error', async () => {
     const { api, calls } = mockApi()
     const page = await api.issues.list({ filter: { reporter: ['me'] }, sort: 'created' })

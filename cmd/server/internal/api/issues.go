@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,19 +25,35 @@ func (a *API) issueList(s *request) (any, int, error) {
 		}
 		options.Limit = limit
 	}
-	if query.Has("filter") {
-		raw := strings.TrimSpace(query.Get("filter"))
-		if len(raw) == 0 || raw[0] != '{' || len(raw) > 64<<10 {
-			return nil, 0, invalid("Filter must be a JSON object")
-		}
-		decoder := json.NewDecoder(strings.NewReader(raw))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&options.Filter) != nil || decoder.Decode(new(any)) != io.EOF {
-			return nil, 0, invalid("Invalid filter")
-		}
+	if err := parseIssueFilter(query, &options.Filter); err != nil {
+		return nil, 0, err
 	}
 	page, err := s.tx.ListIssues(options)
 	return &page, 200, err
+}
+func (a *API) issueGroups(s *request) (any, int, error) {
+	query := s.r.URL.Query()
+	var filter domain.Filter
+	if err := parseIssueFilter(query, &filter); err != nil {
+		return nil, 0, err
+	}
+	groups, err := s.tx.IssueGroups(filter, query.Get("groupBy"), s.actor.Sub)
+	return items[domain.IssueGroupSummary]{Items: groups}, 200, err
+}
+func parseIssueFilter(query url.Values, filter *domain.Filter) error {
+	if !query.Has("filter") {
+		return nil
+	}
+	raw := strings.TrimSpace(query.Get("filter"))
+	if len(raw) == 0 || raw[0] != '{' || len(raw) > 64<<10 {
+		return invalid("Filter must be a JSON object")
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(filter) != nil || decoder.Decode(new(any)) != io.EOF {
+		return invalid("Invalid filter")
+	}
+	return nil
 }
 func (a *API) issueGet(s *request) (any, int, error) {
 	item, err := s.tx.Issue(s.r.PathValue("id"))

@@ -173,6 +173,90 @@ func TestHierarchyValidation(t *testing.T) {
 	}))
 }
 
+func TestIssueGroupsScopedHierarchy(t *testing.T) {
+	db, _ := testutil.Database(t, Open)
+	require.NoError(t, db.EnsureWorkspace(t.Context(), "groups"))
+	actor := domain.Actor{Person: domain.Person{Sub: "alex", Name: "Alex"}, Role: "Admin"}
+	require.NoError(t, db.InWorkspace(t.Context(), "groups", true, func(tx *Tx) error {
+		team, err := tx.CreateProject(ProjectCreate{Name: "Team"}, actor)
+		require.NoError(t, err)
+		other, err := tx.CreateProject(ProjectCreate{Name: "Other"}, actor)
+		require.NoError(t, err)
+		statuses, err := tx.Statuses()
+		require.NoError(t, err)
+		create := func(kind, project, parent string, status int, size string) domain.Issue {
+			t.Helper()
+			input := IssueCreate{Type: kind, Title: kind, ProjectID: &project, StatusID: statuses[status].ID}
+			if parent != "" {
+				input.ParentID = &parent
+			}
+			if size != "" {
+				input.Estimate = &size
+			}
+			issue, err := tx.CreateIssue(input, actor.Person, nil)
+			require.NoError(t, err)
+			return issue
+		}
+		epic := create("epic", other.ID, "", 2, "")
+		story := create("story", other.ID, epic.ID, 2, "")
+		emptyEpic := create("epic", team.ID, "", 0, "")
+		emptyStory := create("story", team.ID, epic.ID, 1, "XL")
+		direct := create("task", team.ID, epic.ID, 2, "M")
+		done := create("task", team.ID, story.ID, 4, "L")
+		canceled := create("task", team.ID, done.ID, 5, "XL")
+		create("task", other.ID, story.ID, 4, "S")
+		standalone := create("task", team.ID, "", 0, "XS")
+
+		scope := domain.Filter{Project: []string{team.ID}}
+		groups, err := tx.IssueGroups(scope, "epic", actor.Sub)
+		require.NoError(t, err)
+		require.Len(t, groups, 3)
+		require.Equal(t, epic.ID, groups[0].Key)
+		require.Equal(t, &other.ID, groups[0].Header.ProjectID)
+		require.Equal(t, &domain.Progress{Total: 3, Completed: 2, Points: domain.ProgressPoints{Total: 10, Completed: 7}}, groups[0].Header.Progress)
+		require.Equal(t, 4, groups[0].Count)
+		require.Equal(t, map[string]int{emptyStory.StatusID: 1, direct.StatusID: 1, done.StatusID: 1, canceled.StatusID: 1}, groups[0].ByStatus)
+		require.Equal(t, domain.Progress{Total: 2, Completed: 1, Points: domain.ProgressPoints{Total: 8, Completed: 5}}, groups[0].Progress)
+		require.Equal(t, domain.IssueGroupSummary{Key: emptyEpic.ID, Header: &emptyEpic.IssueSummary, ByStatus: map[string]int{}}, groups[1])
+		require.Equal(t, domain.IssueGroupSummary{Key: "none", Count: 1, ByStatus: map[string]int{standalone.StatusID: 1}, Progress: domain.Progress{Total: 1, Points: domain.ProgressPoints{Total: 1}}}, groups[2])
+
+		scope.Epic = []string{epic.ID}
+		groups, err = tx.IssueGroups(scope, "story", actor.Sub)
+		require.NoError(t, err)
+		require.Len(t, groups, 3)
+		require.Equal(t, story.ID, groups[0].Header.ID)
+		require.Equal(t, epic.ID, groups[0].Header.Epic.ID)
+		require.Equal(t, domain.Progress{Total: 1, Completed: 1, Points: domain.ProgressPoints{Total: 5, Completed: 5}}, groups[0].Progress)
+		require.Equal(t, domain.IssueGroupSummary{Key: emptyStory.ID, Header: &emptyStory.IssueSummary, ByStatus: map[string]int{}}, groups[1])
+		require.Equal(t, domain.IssueGroupSummary{Key: "none", Count: 1, ByStatus: map[string]int{direct.StatusID: 1}, Progress: domain.Progress{Total: 1, Points: domain.ProgressPoints{Total: 3}}}, groups[2])
+
+		// Drilling into a story excludes headers and must preserve the same
+		// status counts through the last page, including canceled subtasks.
+		scope.Type = []string{"task", "feature", "bug"}
+		for _, group := range groups {
+			scope.Story = []string{group.Key}
+			options := ListOptions{Filter: scope, Sort: domain.SortNumber, Limit: 1}
+			byStatus := map[string]int{}
+			var count int
+			for {
+				page, err := tx.ListIssues(options)
+				require.NoError(t, err)
+				count += len(page.Items)
+				for _, item := range page.Items {
+					byStatus[item.StatusID]++
+				}
+				if page.NextCursor == nil {
+					break
+				}
+				options.Cursor = *page.NextCursor
+			}
+			require.Equal(t, group.Count, count)
+			require.Equal(t, group.ByStatus, byStatus)
+		}
+		return nil
+	}))
+}
+
 func TestHierarchyAncestorBound(t *testing.T) {
 	database, _ := testutil.Database(t, Open)
 	require.NoError(t, database.EnsureWorkspace(t.Context(), "depth"))
@@ -201,6 +285,20 @@ func TestHierarchyAncestorBound(t *testing.T) {
 		page, err = tx.ListIssues(ListOptions{Filter: domain.Filter{Story: []string{story.ID}}})
 		require.NoError(t, err)
 		require.Len(t, page.Items, 32)
+		groups, err := tx.IssueGroups(domain.Filter{}, "epic", actor.Sub)
+		require.NoError(t, err)
+		require.Len(t, groups, 2)
+		require.Equal(t, 32, groups[0].Count)
+		require.Equal(t, 31, groups[0].Progress.Total)
+		require.Equal(t, 33, groups[0].Header.Progress.Total)
+		require.Equal(t, 2, groups[1].Count)
+		groups, err = tx.IssueGroups(domain.Filter{Epic: []string{"none"}}, "story", actor.Sub)
+		require.NoError(t, err)
+		require.Len(t, groups, 2)
+		require.Equal(t, story.ID, groups[0].Key)
+		require.Equal(t, 1, groups[0].Count, "depth 32 still has a story but no epic")
+		require.Equal(t, "none", groups[1].Key)
+		require.Equal(t, 1, groups[1].Count, "depth 33 has neither")
 		return nil
 	}))
 }
@@ -293,6 +391,16 @@ func TestHierarchyStopsAtDeletedNodes(t *testing.T) {
 		subtask, err := tx.CreateIssue(IssueCreate{Title: "Subtask", Type: "task", ParentID: &task.ID}, actor.Person, nil)
 		require.NoError(t, err)
 		require.NoError(t, tx.DeleteIssue(story.ID, actor))
+		groups, err := tx.IssueGroups(domain.Filter{}, "epic", actor.Sub)
+		require.NoError(t, err)
+		require.Len(t, groups, 2)
+		require.Equal(t, epic.ID, groups[0].Key)
+		require.Zero(t, groups[0].Count)
+		require.Equal(t, "none", groups[1].Key)
+		require.Equal(t, 2, groups[1].Count)
+		stories, err := tx.IssueGroups(domain.Filter{Epic: []string{"none"}}, "story", actor.Sub)
+		require.NoError(t, err)
+		require.Equal(t, groups[1:], stories)
 		page, err := tx.ListIssues(ListOptions{Sort: domain.SortNumber})
 		require.NoError(t, err)
 		require.Len(t, page.Items, 3)

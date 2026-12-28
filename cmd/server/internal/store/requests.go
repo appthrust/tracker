@@ -237,7 +237,7 @@ func (t *Tx) Inbox(actor domain.Actor) ([]domain.InboxItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	issues, err := t.issueSummaries(ids)
+	issues, err := t.issueSummaries(ids, "array_position($2::text[],i.id)")
 	if err != nil {
 		return nil, err
 	}

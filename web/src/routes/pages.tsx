@@ -1,9 +1,12 @@
 // Page routes. `/settings` redirects to its first tab; list-like routes keep
-// their state in the query (routes/paths.ts).
+// their state in the query (routes/paths.ts). `/` was the issue list before
+// it became the home page: with any list parameter it still opens that list,
+// at `/issues`.
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { createRoute, notFound, redirect } from '@tanstack/react-router'
 import { issueQuery, sprintQuery, viewsQuery } from '../api/queries'
 import { InboxPage } from '../features/agents/inbox-page'
+import { HomePage } from '../features/home/home-page'
 import { IssuePage } from '../features/issues/issue-detail'
 import { EpicsPage } from '../features/issues/epics-page'
 import { IssuesPage } from '../features/issues/issues-page'
@@ -11,15 +14,26 @@ import { ReportPage } from '../features/report/report-page'
 import { SettingsPage, type SettingsTab } from '../features/settings/settings-page'
 import { SprintPage } from '../features/sprints/sprint-page'
 import { SprintsPage } from '../features/sprints/sprints-page'
-import { paths, validateListSearch } from './paths'
+import { legacyListTarget, paths, validateListSearch } from './paths'
 import { notFoundOn404, rootRoute } from './root'
 
-export const listRoute = createRoute({
+export const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   validateSearch: validateListSearch,
+  beforeLoad: ({ search }) => {
+    const target = legacyListTarget(search)
+    if (target) throw redirect(target as never)
+  },
+  component: HomePage,
+})
+
+export const listRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/issues',
+  validateSearch: validateListSearch,
   component: function ListRoute() {
-    return <IssuesPage page={{ kind: 'all' }} path={paths.home} search={listRoute.useSearch()} />
+    return <IssuesPage page={{ kind: 'all' }} path={paths.issues} search={listRoute.useSearch()} />
   },
 })
 
@@ -159,6 +173,7 @@ const settingsTab = (tab: SettingsTab) =>
   })
 
 export const routeTree = rootRoute.addChildren([
+  homeRoute,
   listRoute,
   boardRoute,
   reportedRoute,

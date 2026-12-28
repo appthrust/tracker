@@ -1,7 +1,7 @@
 // App-wide UI state outside the URL: which overlay is open and which issues
 // keyboard commands act on. List/board/detail screens publish the issues on
 // screen (`context`), the focused one (J/K) and the X-selected ones; the
-// command palette edits the selection, else the focused issue. `/`,
+// command palette edits the selection, else the focused issue. `/issues`,
 // `/board`, `/reported` and `/epics` publish their project scope
 // (`?project=`), which stays while the person moves elsewhere: new issues
 // default to it and the sidebar's list links keep it. Sprint charts share

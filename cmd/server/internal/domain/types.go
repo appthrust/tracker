@@ -105,6 +105,13 @@ type IssueSummary struct {
 	UpdatedAt        time.Time  `json:"updatedAt"`
 	CompletedAt      *time.Time `json:"completedAt"`
 }
+type IssueGroupSummary struct {
+	Key      string         `json:"key"`
+	Header   *IssueSummary  `json:"header"`
+	Count    int            `json:"count"`
+	ByStatus map[string]int `json:"byStatus"`
+	Progress Progress       `json:"progress"`
+}
 type Issue struct {
 	IssueSummary
 	Description string     `json:"description"`

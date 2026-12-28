@@ -9,7 +9,7 @@
 // back, Escape closes.
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChevronLeft, Circle, CircleDashed, Columns3, FolderKanban, Hand, Inbox, Languages, List, Plus, Ruler, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Zap } from 'lucide-react'
+import { ArrowRight, BookMarked, Bookmark, Bot, Bug, ChevronLeft, Circle, CircleDashed, Columns3, FolderKanban, Hand, House, Inbox, Languages, List, Plus, Ruler, Settings, SignalHigh, SquareKanban, Tag, UserRound, UserRoundPen, Zap } from 'lucide-react'
 import { Dialog as RDialog } from 'radix-ui'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { epicsQuery, issueSearchQuery, storiesQuery, useProjectMutations, useUpdateIssues } from '../../api/queries'
@@ -275,9 +275,10 @@ function Palette() {
     const nav = t('tracker.palette.groupNavigate')
     list.push(
       { id: 'nav-new', group: nav, label: t('tracker.nav.newIssue'), icon: <Plus />, hint: 'C', run: () => (setUi({ newIssue: {} }), 'close') },
+      { id: 'nav-home', group: nav, label: t('tracker.nav.home'), icon: <House />, run: go(paths.home) },
       { id: 'nav-inbox', group: nav, label: t('tracker.palette.goInbox'), icon: <Inbox />, hint: 'G I', run: go(paths.inbox) },
       { id: 'nav-report', group: nav, label: t('tracker.nav.report'), icon: <Bug />, hint: '⇧R', run: go(paths.report) },
-      { id: 'nav-issues', group: nav, label: t('tracker.nav.issues'), icon: <List />, run: go(paths.home) },
+      { id: 'nav-issues', group: nav, label: t('tracker.nav.issues'), icon: <List />, run: go(paths.issues) },
       { id: 'nav-board', group: nav, label: t('tracker.nav.board'), icon: <Columns3 />, run: go(paths.board) },
       { id: 'nav-epics', group: nav, label: t('tracker.palette.goEpics'), icon: <Zap />, run: go(paths.epics) },
       { id: 'nav-sprints', group: nav, label: t('tracker.palette.goSprints'), icon: <SprintIcon />, hint: 'G S', run: go(paths.sprints) },
@@ -290,7 +291,7 @@ function Palette() {
         group: nav,
         label: t('tracker.palette.goProject', { name: project.name }),
         icon: <ProjectSwatch color={project.color} />,
-        run: go(listHref(paths.home, { project: project.id })),
+        run: go(listHref(paths.issues, { project: project.id })),
       })),
       ...views.map((view) => ({ id: `nav-view-${view.id}`, group: nav, label: t('tracker.palette.goView', { name: view.name }), icon: <Bookmark />, run: go(paths.view(view.id)) })),
       { id: 'nav-settings-workspace', group: nav, label: t('tracker.settings.workspace'), icon: <Settings />, run: go(paths.settingsWorkspace) },

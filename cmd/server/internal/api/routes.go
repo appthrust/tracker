@@ -44,6 +44,7 @@ func (a *API) routes() []routeDefinition {
 		{"DELETE /sprints/{id}", true, true, a.sprintDelete, "", false},
 		{"GET /sprints/{id}/burndown", false, false, a.sprintBurndown, "", false},
 		{"GET /velocity", false, false, a.velocity, "", false},
+		{"GET /issue-groups", false, false, a.issueGroups, "Group filtered issues by epic, story, sprint or status for counts and scoped progress.", false},
 		{"GET /issues", false, false, a.issueList, "Filter issues; list rows include delegator, activeRun and openRequestCount.", false},
 		{"POST /issues", true, false, a.issueCreate, "Create an issue; you are its reporter. You may assign it to yourself.", false},
 		{"GET /issues/{id}", false, false, a.issueGet, "Read current fields, updatedAt and blocking issues before editing.", false},

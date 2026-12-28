@@ -195,7 +195,7 @@ function PlannedRow({ sprint, active, perWeek }: { sprint: Sprint; active: Sprin
           ? t('tracker.sprints.scopeOfSuggested', { scope: unitValue(t, scopeIn(sprint.current, unit), unit), suggested: unitValue(t, suggested, unit) })
           : t('tracker.sprints.scopeValue', { scope: unitValue(t, scopeIn(sprint.current, unit), unit) })}
       </span>
-      <LinkButton size="sm" tone="ghost" href={listHref(paths.home, { group: 'sprint' })}>
+      <LinkButton size="sm" tone="ghost" href={listHref(paths.issues, { group: 'sprint' })}>
         {t('tracker.sprints.plan')}
       </LinkButton>
       <Button size="sm" icon={<Play />} loading={starting} disabled={Boolean(active)} title={active ? t('tracker.sprints.startBlocked', { name: active.name }) : undefined} onClick={() => start(sprint)}>

@@ -12,28 +12,29 @@
 // card with open requests shows how many.
 import { Plus } from 'lucide-react'
 import { useState, type DragEvent, type ReactNode } from 'react'
-import type { IssueSummary, UpdateIssueInput } from '../../api/tracker'
+import type { IssueSummary, Status, UpdateIssueInput } from '../../api/tracker'
 import { useText } from '../../i18n'
-import { isSummary, levelOf, NO_GROUP, type IssueSection } from '../../model/issues'
+import { levelOf, NO_GROUP } from '../../model/issues'
 import { isSprintSection } from '../../model/sprints'
 import { paths } from '../../routes/paths'
 import { cn, HrefLink, showToast } from '../../ui'
 import { OpenRequestMarker, RunLine } from '../agents/run-status'
-import { SprintHeading, useSprintMove } from '../sprints/sprint-sections'
-import { setUi, useUi } from '../ui-state'
-import { GroupHeading, hierarchyProblem } from './hierarchy'
-import { DRAG_TYPE, isPlainClick, NestedWork, type GroupedProps, type IssueGroup, type RowOptions } from './issue-list'
+import { useSprintMove } from '../sprints/sprint-sections'
+import { setUi, uiStore, useUi } from '../ui-state'
+import { hierarchyProblem } from './hierarchy'
+import { DRAG_TYPE, isPlainClick, NestedWork, SectionHeading, WorkToggle, type GroupedProps, type RowOptions } from './issue-list'
+import { PageControls, type PagedSection } from './issue-pages'
+import { issueTotals, type StatusColumn } from './issue-sections'
+import { IssueSlot } from './issue-window'
 import { AssigneePicker, EstimatePicker, IssueProjectPicker, LabelPill, PriorityPicker, SprintPicker, useIssueEditor } from './properties'
 import { useReference } from './use-reference'
 import { ProgressBar, StatusIcon, TypeIcon } from './visuals'
 
-/** A board row: its section (the whole board without a grouping) split into status columns. */
-export type BoardLane = { section: IssueSection; columns: IssueGroup[] }
+type BoardProps = { lanes: PagedSection[]; onOpen: (issue: { identifier: string }) => void; onNewIssue: (statusId: string) => void; rows: RowOptions }
 
-type BoardProps = { lanes: BoardLane[]; onOpen: (issue: { identifier: string }) => void; onNewIssue: (statusId: string) => void; rows: RowOptions }
-
-export function IssueBoard(props: BoardProps & { grouped?: Omit<GroupedProps, 'onOpen' | 'rows'> }) {
+export function IssueBoard(props: BoardProps & { grouped?: GroupedProps }) {
   const { t } = useText()
+  const { statuses } = useReference()
   const { update } = useIssueEditor()
   const moveToSprint = useSprintMove()
   const [over, setOver] = useState<string | null>(null)
@@ -42,10 +43,10 @@ export function IssueBoard(props: BoardProps & { grouped?: Omit<GroupedProps, 'o
     event.preventDefault()
     setOver(null)
     const issueId = event.dataTransfer.getData(DRAG_TYPE)
-    const issue = lanes.flatMap((lane) => lane.columns.flatMap((column) => column.issues)).find((candidate) => candidate.id === issueId)
-    const lane = lanes.find((candidate) => candidate.section.key === laneKey)
+    const issue = uiStore.state.context.find((candidate) => candidate.id === issueId)
+    const lane = lanes.find((candidate) => candidate.key === laneKey)
     if (!issue || !lane) return
-    if (grouped?.groupBy === 'sprint' && isSprintSection(lane.section)) return moveToSprint(issue, lane.section, issue.statusId !== statusId ? { statusId } : {})
+    if (grouped?.groupBy === 'sprint' && isSprintSection(lane)) return moveToSprint(issue, lane, issue.statusId !== statusId ? { statusId } : {})
     const input: UpdateIssueInput = {}
     let parent: IssueSummary | null | undefined
     if (issue.statusId !== statusId) input.statusId = statusId
@@ -53,7 +54,7 @@ export function IssueBoard(props: BoardProps & { grouped?: Omit<GroupedProps, 'o
     const from = hierarchy ? (issue[hierarchy]?.id ?? NO_GROUP) : laneKey
     if (hierarchy && from !== laneKey) {
       const refuse = (detail: string) => showToast({ tone: 'error', title: t('tracker.hierarchy.moveRefused', { identifier: issue.identifier }), detail })
-      const header = lane.section.header
+      const header = lane.header
       if (!header) {
         // Out of the group only when the grouping issue is the direct parent; a deeper parent stays and keeps it there.
         if (issue.parent?.id !== from) return refuse(t('tracker.hierarchy.otherParent', { identifier: issue.parent?.identifier ?? '' }))
@@ -63,12 +64,12 @@ export function IssueBoard(props: BoardProps & { grouped?: Omit<GroupedProps, 'o
         const problem = hierarchyProblem(t, issue, { id: header.id, type: hierarchy })
         if (problem) return refuse(problem)
         input.parentId = header.id
-        parent = isSummary(header) ? header : undefined
+        parent = header
       }
     }
     if (Object.keys(input).length > 0) update({ id: issue.id, input, parent })
   }
-  const column = (laneKey: string, { status, issues }: IssueGroup, head: ReactNode, fill: boolean) => {
+  const column = (laneKey: string, { status, count, issues }: StatusColumn, head: ReactNode, fill: boolean) => {
     const target = `${laneKey}:${status.id}`
     return (
       <section
@@ -90,15 +91,18 @@ export function IssueBoard(props: BoardProps & { grouped?: Omit<GroupedProps, 'o
         className={cn('flex w-72 shrink-0 flex-col rounded-lg bg-stone-100/70 transition-colors', over === target && 'bg-accent-soft ring-1 ring-accent-line')}
       >
         {head}
+        {count > issues.length ? <p className="px-3 py-1 text-xs text-stone-500 tabular-nums">{t('tracker.list.loaded', { loaded: issues.length, count })}</p> : null}
         <ul className={cn('flex min-h-16 flex-col gap-1.5 px-2 pb-2', fill ? 'flex-1 overflow-y-auto' : 'pt-2')}>
-          {issues.map((issue) => (
-            <BoardCard key={issue.id} issue={issue} onOpen={onOpen} rows={rows} />
+          {issues.map((issue, index) => (
+            <IssueSlot key={issue.id} issue={issue} card index={index} count={count}>
+              <BoardCard issue={issue} onOpen={onOpen} rows={rows} />
+            </IssueSlot>
           ))}
         </ul>
       </section>
     )
   }
-  const columnHead = ({ status, issues }: IssueGroup, count = issues.length) => (
+  const columnHead = (status: Status, count: number) => (
     <h2 id={`column-${status.id}`} className="flex h-10 shrink-0 items-center gap-2 px-3 text-[13px] font-medium text-stone-700">
       <StatusIcon status={status} />
       <span className="truncate">{status.name}</span>
@@ -116,50 +120,43 @@ export function IssueBoard(props: BoardProps & { grouped?: Omit<GroupedProps, 'o
   )
 
   if (!grouped) {
-    const lane = lanes[0]
+    const lane = lanes[0]!
     return (
-      <div className="flex h-full min-h-0 gap-3 overflow-x-auto px-4 pt-3 pb-6 sm:px-6">
-        {lane?.columns.map((group) => column(lane.section.key, group, columnHead(group), true))}
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-4 pt-3 pb-3 sm:px-6">
+          {lane.columns.map((group) => column(lane.key, group, columnHead(group.status, group.count), true))}
+        </div>
+        <PageControls page={lane.page} />
       </div>
     )
   }
   // Swimlanes: one sticky row of status headings (totals across lanes), then each lane's heading and its cells.
-  const totals = lanes[0]?.columns.map((group, index) => ({ ...group, count: lanes.reduce((sum, lane) => sum + (lane.columns[index]?.issues.length ?? 0), 0) })) ?? []
+  const { byStatus } = issueTotals(lanes)
   return (
     <div className="h-full min-h-0 overflow-auto pb-6">
       <div className="w-max min-w-full">
         <div className="sticky top-0 z-[2] flex gap-3 border-b border-line bg-white px-4 py-1 sm:px-6">
-          {totals.map((group) => (
-            <div key={group.status.id} className="w-72 shrink-0">
-              {columnHead(group, group.count)}
+          {statuses.map((status) => (
+            <div key={status.id} className="w-72 shrink-0">
+              {columnHead(status, byStatus[status.id] ?? 0)}
             </div>
           ))}
         </div>
-        {lanes.map((lane) => {
-          const collapsed = grouped.isCollapsed(lane.section.key)
-          const count = lane.columns.reduce((sum, group) => sum + group.issues.length, 0)
-          return (
-            <section key={lane.section.key} aria-label={lane.section.header ? `${lane.section.header.identifier} ${lane.section.header.title}` : undefined} className="border-b border-line">
-              {grouped.groupBy === 'sprint' && isSprintSection(lane.section) ? (
-                <SprintHeading section={lane.section} count={count} collapsed={collapsed} onToggle={() => grouped.onToggle(lane.section.key)} onNew={() => grouped.onNewInGroup(lane.section)} variant="lane" />
-              ) : grouped.groupBy !== 'sprint' ? (
-                <GroupHeading
-                  section={lane.section}
-                  groupBy={grouped.groupBy}
-                  count={count}
-                  collapsed={collapsed}
-                  onToggle={() => grouped.onToggle(lane.section.key)}
-                  onOpen={onOpen}
-                  onNew={() => grouped.onNewInGroup(lane.section)}
-                  variant="lane"
-                />
-              ) : null}
-              <div id={`group-rows-${lane.section.key}`} hidden={collapsed} className="flex gap-3 px-4 pb-3 sm:px-6">
-                {collapsed ? null : lane.columns.map((group) => column(lane.section.key, group, null, false))}
-              </div>
-            </section>
-          )
-        })}
+        {lanes.map((lane) => (
+          <section key={lane.key} aria-label={lane.header ? `${lane.header.identifier} ${lane.header.title}` : lane.sprint?.name} className="border-b border-line">
+            <SectionHeading section={lane} grouped={grouped} onOpen={onOpen} variant="lane" />
+            <div id={`group-rows-${lane.key}`} hidden={lane.collapsed}>
+              {lane.collapsed ? null : (
+                <>
+                  <div className="flex gap-3 px-4 pb-3 sm:px-6">
+                    {lane.columns.map((group) => column(lane.key, group, null, false))}
+                  </div>
+                  <div className="sticky left-4 w-fit sm:left-6"><PageControls page={lane.page} /></div>
+                </>
+              )}
+            </div>
+          </section>
+        ))}
       </div>
     </div>
   )
@@ -169,9 +166,8 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
   const { labelById } = useReference()
   const focused = useUi((state) => state.focusedId === issue.id)
   const selected = useUi((state) => state.selectedIds.includes(issue.id))
-  const [dragging, setDragging] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   return (
-    <li>
       <div
         data-issue-row={issue.id}
         role="group"
@@ -182,9 +178,7 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
           event.dataTransfer.setData(DRAG_TYPE, issue.id)
           event.dataTransfer.setData('text/plain', issue.identifier)
           event.dataTransfer.effectAllowed = 'move'
-          setDragging(true)
         }}
-        onDragEnd={() => setDragging(false)}
         onFocus={(event) => {
           if (event.target === event.currentTarget) setUi({ focusedId: issue.id })
         }}
@@ -194,13 +188,13 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
           onOpen(issue)
         }}
         className={cn(
-          'cursor-grab rounded-md border border-line bg-white px-3 py-2.5 shadow-xs hover:border-stone-300 focus:outline-none active:cursor-grabbing',
+          'scroll-mt-14 cursor-grab rounded-md border border-line bg-white px-3 py-2.5 shadow-xs hover:border-stone-300 focus:outline-none active:cursor-grabbing',
           focused && 'border-accent-line ring-1 ring-accent',
-          selected && 'bg-accent-soft',
-          dragging && 'opacity-50'
+          selected && 'bg-accent-soft'
         )}
       >
         <div className="flex items-center gap-1.5 text-xs text-stone-500">
+          {rows.sprintScreen && issue.type === 'story' ? <WorkToggle story={issue} expanded={expanded} onToggle={() => setExpanded(!expanded)} /> : null}
           <TypeIcon type={issue.type} />
           <span className="font-mono tabular-nums">{issue.identifier}</span>
           <OpenRequestMarker count={issue.openRequestCount} />
@@ -234,8 +228,7 @@ function BoardCard({ issue, onOpen, rows }: { issue: IssueSummary; onOpen: (issu
           })}
           {issue.report ? <span className="truncate text-[11px] text-stone-400">{issue.report.environment}</span> : null}
         </div>
-        {rows.nested?.get(issue.id)?.length ? <NestedWork story={issue} items={rows.nested.get(issue.id)!} onOpen={onOpen} compact /> : null}
+        {expanded && rows.sprintScreen && issue.type === 'story' ? <NestedWork story={issue} project={rows.project} onOpen={onOpen} compact /> : null}
       </div>
-    </li>
   )
 }

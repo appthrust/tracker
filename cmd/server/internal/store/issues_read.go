@@ -25,6 +25,8 @@ const issueColumns = `i.id,w.key,i.number,i.title,i.type,i.priority,i.status_id,
 	(SELECT ` + runJSON + ` FROM tracker_run r JOIN tracker_agent a ON a.id=r.agent_id WHERE r.issue_id=i.id AND r.state IN ('running','waiting')),
 	(SELECT count(*) FROM tracker_request q WHERE q.issue_id=i.id AND q.state='open')`
 const issueFrom = ` FROM tracker_issue i JOIN tracker_workspace w ON w.id=i.workspace_id JOIN tracker_status s ON s.id=i.status_id `
+const ancestorDepthSQL = `32`
+const pointsSQL = `CASE d.estimate WHEN 'XS' THEN 1 WHEN 'S' THEN 2 WHEN 'M' THEN 3 WHEN 'L' THEN 5 WHEN 'XL' THEN 8 ELSE 0 END`
 
 // Lateral recursive queries keep detail and list projections identical without
 // issuing per-row database calls. Only the strict ancestor walk is depth-limited;
@@ -38,7 +40,7 @@ const issueHierarchy = `
 			UNION ALL
 			SELECT p.id,p.parent_id,p.number,p.title,p.status_id,p.type,a.depth+1
 			FROM tracker_issue p JOIN ancestors a ON p.id=a.parent_id
-			WHERE p.workspace_id=i.workspace_id AND p.deleted_at IS NULL AND a.depth<32
+			WHERE p.workspace_id=i.workspace_id AND p.deleted_at IS NULL AND a.depth<` + ancestorDepthSQL + `
 		)
 		SELECT
 			(SELECT jsonb_build_object('id',a.id,'identifier',w.key||'-'||a.number,'title',a.title,'statusId',a.status_id)
@@ -58,8 +60,8 @@ const issueHierarchy = `
 			'total',count(*) FILTER (WHERE s.category<>'canceled'),
 			'completed',count(*) FILTER (WHERE s.category='completed'),
 			'points',jsonb_build_object(
-				'total',coalesce(sum(CASE d.estimate WHEN 'XS' THEN 1 WHEN 'S' THEN 2 WHEN 'M' THEN 3 WHEN 'L' THEN 5 WHEN 'XL' THEN 8 ELSE 0 END) FILTER (WHERE s.category<>'canceled'),0),
-				'completed',coalesce(sum(CASE d.estimate WHEN 'XS' THEN 1 WHEN 'S' THEN 2 WHEN 'M' THEN 3 WHEN 'L' THEN 5 WHEN 'XL' THEN 8 ELSE 0 END) FILTER (WHERE s.category='completed'),0))) END AS progress
+				'total',coalesce(sum(` + pointsSQL + `) FILTER (WHERE s.category<>'canceled'),0),
+				'completed',coalesce(sum(` + pointsSQL + `) FILTER (WHERE s.category='completed'),0))) END AS progress
 		FROM descendants d JOIN tracker_status s ON s.id=d.status_id
 		WHERE d.type NOT IN ('epic','story')
 	) rollup ON true `
@@ -187,32 +189,71 @@ func parseCursor(raw string, sort domain.Sort) (issueCursor, error) {
 	}
 	return cursor, nil
 }
-func (t *Tx) ListIssues(options ListOptions) (Page, error) {
-	page := Page{Items: []domain.IssueSummary{}}
-	if options.Limit == 0 {
-		options.Limit = 50
+
+type issueQuery struct {
+	from    string
+	clauses []string
+	args    []any
+}
+
+func (q *issueQuery) bind(value any) string {
+	q.args = append(q.args, value)
+	return fmt.Sprintf("$%d", len(q.args))
+}
+
+func (q *issueQuery) fromWhere() string {
+	return q.from + " WHERE " + strings.Join(q.clauses, " AND ")
+}
+
+// Walk down from live headers once per requested dimension. Each issue has
+// at most one ancestor of each kind. Walking the two kinds independently
+// preserves the 32-hop cutoff even when a story is one hop nearer than its epic.
+func (q *issueQuery) membership(kind string, ids []string, grouping bool) {
+	if !grouping && len(ids) == 0 {
+		return
 	}
-	if options.Sort == "" {
-		options.Sort = domain.SortUpdated
-	}
-	if options.Limit < 1 || options.Limit > 200 || !domain.ValidSort(options.Sort) {
-		return page, invalid("Invalid limit or sort")
-	}
-	if err := domain.ValidateFilter(options.Filter); err != nil {
-		if _, ok := err.(*domain.FieldError); ok {
-			return page, err
+	join, roots := " LEFT JOIN ", ""
+	if len(ids) > 0 {
+		param := q.bind(pq.Array(ids))
+		if slices.Contains(ids, "none") {
+			// Missing membership is meaningful only after considering all roots.
+			q.clauses = append(q.clauses, "coalesce("+kind+".header_id,'none')=ANY("+param+")")
+		} else {
+			join = " JOIN "
+			roots = " AND id=ANY(" + param + ")"
 		}
-		return page, invalid(err.Error())
 	}
-	args := []any{t.WorkspaceID}
+	q.from += join + `(
+		WITH RECURSIVE members(id,header_id,depth) AS (
+			SELECT id,id,0 FROM tracker_issue
+			WHERE workspace_id=$1 AND deleted_at IS NULL AND type='` + kind + `'` + roots + `
+			UNION ALL
+			SELECT c.id,m.header_id,m.depth+1
+			FROM members m JOIN tracker_issue c ON c.parent_id=m.id
+			WHERE c.workspace_id=$1 AND c.deleted_at IS NULL AND m.depth<` + ancestorDepthSQL + `
+		)
+		SELECT id,header_id FROM members WHERE depth>0
+	) ` + kind + ` ON ` + kind + `.id=i.id`
+}
+
+func (t *Tx) issueQuery(f domain.Filter, subject, groupBy string) (issueQuery, error) {
+	if err := domain.ValidateFilter(f); err != nil {
+		if _, ok := err.(*domain.FieldError); ok {
+			return issueQuery{}, err
+		}
+		return issueQuery{}, invalid(err.Error())
+	}
+	q := issueQuery{from: " FROM tracker_issue i", args: []any{t.WorkspaceID}}
+	if groupBy != "" || len(f.Category) > 0 {
+		q.from += " JOIN tracker_status s ON s.id=i.status_id"
+	}
 	clauses := []string{"i.workspace_id=$1", "i.deleted_at IS NULL"}
-	bind := func(value any) string { args = append(args, value); return fmt.Sprintf("$%d", len(args)) }
+	bind := q.bind
 	anyOf := func(column string, values []string) {
 		if len(values) > 0 {
 			clauses = append(clauses, column+" = ANY("+bind(pq.Array(values))+")")
 		}
 	}
-	f := options.Filter
 	anyOf("i.status_id", f.Status)
 	anyOf("s.category", f.Category)
 	anyOf("i.type", f.Type)
@@ -224,7 +265,10 @@ func (t *Tx) ListIssues(options ListOptions) (Page, error) {
 		clauses = append(clauses, "i.assignee_sub IN (SELECT 'agent:'||a.id FROM tracker_agent a WHERE a.workspace_id=i.workspace_id AND a.id=ANY("+bind(pq.Array(f.Agent))+"))")
 	}
 	if len(f.Run) > 0 {
-		now := bind(t.now())
+		var now string
+		if slices.Contains(f.Run, "active") || slices.Contains(f.Run, "stalled") {
+			now = bind(t.now())
+		}
 		states := []string{}
 		for _, state := range f.Run {
 			switch state {
@@ -241,7 +285,7 @@ func (t *Tx) ListIssues(options ListOptions) (Page, error) {
 	if len(f.Request) > 0 {
 		predicate := ""
 		if !slices.Contains(f.Request, "open") {
-			predicate = " AND q.from_sub=" + bind(options.Subject)
+			predicate = " AND q.from_sub=" + bind(subject)
 		}
 		clauses = append(clauses, "EXISTS(SELECT 1 FROM tracker_request q WHERE q.issue_id=i.id AND q.state='open'"+predicate+")")
 	}
@@ -256,7 +300,7 @@ func (t *Tx) ListIssues(options ListOptions) (Page, error) {
 			case "none":
 				none = true
 			case "me":
-				values = append(values, options.Subject)
+				values = append(values, subject)
 			default:
 				values = append(values, sub)
 			}
@@ -272,7 +316,7 @@ func (t *Tx) ListIssues(options ListOptions) (Page, error) {
 		reporters = slices.Clone(reporters)
 		for i, sub := range reporters {
 			if sub == "me" {
-				reporters[i] = options.Subject
+				reporters[i] = subject
 			}
 		}
 	}
@@ -294,18 +338,6 @@ func (t *Tx) ListIssues(options ListOptions) (Page, error) {
 		}
 		clauses = append(clauses, "("+condition+")")
 	}
-	for _, field := range []struct {
-		column string
-		values []string
-	}{{"lineage.epic", f.Epic}, {"lineage.story", f.Story}} {
-		if len(field.values) > 0 {
-			condition := field.column + "->>'id'=ANY(" + bind(pq.Array(field.values)) + ")"
-			if slices.Contains(field.values, "none") {
-				condition += " OR " + field.column + " IS NULL"
-			}
-			clauses = append(clauses, "("+condition+")")
-		}
-	}
 	if f.Q != "" {
 		value := bind(f.Q)
 		clauses = append(clauses, "(strpos(lower(i.title),lower("+value+"))>0 OR strpos(lower(i.description),lower("+value+"))>0)")
@@ -317,6 +349,27 @@ func (t *Tx) ListIssues(options ListOptions) (Page, error) {
 		clauses = append(clauses, "i.parent_id IS NULL")
 	} else if f.Parent != "" {
 		clauses = append(clauses, "i.parent_id="+bind(f.Parent))
+	}
+	q.clauses = clauses
+	q.membership("epic", f.Epic, groupBy == "epic")
+	q.membership("story", f.Story, groupBy == "story")
+	return q, nil
+}
+
+func (t *Tx) ListIssues(options ListOptions) (Page, error) {
+	page := Page{Items: []domain.IssueSummary{}}
+	if options.Limit == 0 {
+		options.Limit = 50
+	}
+	if options.Sort == "" {
+		options.Sort = domain.SortUpdated
+	}
+	if options.Limit < 1 || options.Limit > 200 || !domain.ValidSort(options.Sort) {
+		return page, invalid("Invalid limit or sort")
+	}
+	q, err := t.issueQuery(options.Filter, options.Subject, "")
+	if err != nil {
+		return page, err
 	}
 	order := "i.updated_at DESC,i.id DESC"
 	switch options.Sort {
@@ -334,38 +387,29 @@ func (t *Tx) ListIssues(options ListOptions) (Page, error) {
 		if err != nil {
 			return page, err
 		}
+		bind := q.bind
 		switch options.Sort {
 		case domain.SortNumber:
-			clauses = append(clauses, "(i.number,i.id)>("+bind(c.Number)+","+bind(c.ID)+")")
+			q.clauses = append(q.clauses, "(i.number,i.id)>("+bind(c.Number)+","+bind(c.ID)+")")
 		case domain.SortPriority:
 			p, at, id := bind(c.Priority), bind(c.At), bind(c.ID)
-			clauses = append(clauses, "("+prioritySQL+">"+p+" OR ("+prioritySQL+"="+p+" AND (i.updated_at,i.id)<("+at+","+id+")))")
+			q.clauses = append(q.clauses, "("+prioritySQL+">"+p+" OR ("+prioritySQL+"="+p+" AND (i.updated_at,i.id)<("+at+","+id+")))")
 		case domain.SortEstimate:
 			size, at, id := bind(c.Estimate), bind(c.At), bind(c.ID)
-			clauses = append(clauses, "("+estimateSQL+">"+size+" OR ("+estimateSQL+"="+size+" AND (i.updated_at,i.id)<("+at+","+id+")))")
+			q.clauses = append(q.clauses, "("+estimateSQL+">"+size+" OR ("+estimateSQL+"="+size+" AND (i.updated_at,i.id)<("+at+","+id+")))")
 		default:
 			column := "i.updated_at"
 			if options.Sort == domain.SortCreated {
 				column = "i.created_at"
 			}
-			clauses = append(clauses, "("+column+",i.id)<("+bind(c.At)+","+bind(c.ID)+")")
+			q.clauses = append(q.clauses, "("+column+",i.id)<("+bind(c.At)+","+bind(c.ID)+")")
 		}
 	}
-	query := `SELECT ` + issueColumns + `,''` + issueFrom + issueHierarchy + `WHERE ` + strings.Join(clauses, " AND ") + ` ORDER BY ` + order + ` LIMIT ` + bind(options.Limit+1)
-	rows, err := t.SQL.QueryContext(t.Context, query, args...)
+	// Apply the cursor and limit before the lateral projections, even when
+	// the sort itself must inspect every candidate. Repeat the order outside.
+	source := `SELECT i.*` + q.fromWhere() + ` ORDER BY ` + order + ` LIMIT ` + q.bind(options.Limit+1)
+	page.Items, err = t.queryIssueSummaries(source, order, q.args...)
 	if err != nil {
-		return page, err
-	}
-	defer rows.Close()
-	now := t.now()
-	for rows.Next() {
-		item, err := scanIssue(rows, now)
-		if err != nil {
-			return page, err
-		}
-		page.Items = append(page.Items, item.IssueSummary)
-	}
-	if err := rows.Err(); err != nil {
 		return page, err
 	}
 	if len(page.Items) > options.Limit {
@@ -396,13 +440,18 @@ func (t *Tx) ListIssues(options ListOptions) (Page, error) {
 	return page, nil
 }
 
-// Inbox assignments reuse the list projection in one query, preserving its order.
-func (t *Tx) issueSummaries(ids []string) ([]domain.IssueSummary, error) {
-	list := []domain.IssueSummary{}
+// Inbox assignments keep their input order; hierarchy headers use issue number.
+func (t *Tx) issueSummaries(ids []string, order string) ([]domain.IssueSummary, error) {
 	if len(ids) == 0 {
-		return list, nil
+		return []domain.IssueSummary{}, nil
 	}
-	rows, err := t.SQL.QueryContext(t.Context, `SELECT `+issueColumns+`,''`+issueFrom+issueHierarchy+` WHERE i.workspace_id=$1 AND i.deleted_at IS NULL AND i.id=ANY($2) ORDER BY array_position($2::text[],i.id)`, t.WorkspaceID, pq.Array(ids))
+	return t.queryIssueSummaries(`SELECT * FROM tracker_issue WHERE workspace_id=$1 AND deleted_at IS NULL AND id=ANY($2)`, order, t.WorkspaceID, pq.Array(ids))
+}
+
+func (t *Tx) queryIssueSummaries(source, order string, args ...any) ([]domain.IssueSummary, error) {
+	list := []domain.IssueSummary{}
+	query := `SELECT ` + issueColumns + `,'' FROM (` + source + `) i JOIN tracker_workspace w ON w.id=i.workspace_id` + issueHierarchy + ` ORDER BY ` + order
+	rows, err := t.SQL.QueryContext(t.Context, query, args...)
 	if err != nil {
 		return nil, err
 	}

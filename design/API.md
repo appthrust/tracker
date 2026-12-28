@@ -268,16 +268,16 @@ items. Grouped lists and boards and the epic tree must not load all work
 items to count them. The existing hierarchy and filter rules above remain
 authoritative. A group is a read model, not a new issue or stored membership.
 
-`GET /issue-groups?groupBy=epic|story|sprint&filter=<Filter JSON>` uses
+`GET /issue-groups?groupBy=epic|story|sprint|status&filter=<Filter JSON>` uses
 the same workspace, caller and filter as `/issues`. It returns
 `{items: IssueGroupSummary[]}`:
 ```ts
 type IssueGroupSummary = {
   key: string                    // group id, or 'none'
-  header: IssueSummary | null    // epic/story; null for sprint and 'none'
+  header: IssueSummary | null    // epic/story only, except 'none'
   count: number                  // matching rows, not including headers
   byStatus: Record<string, number> // matching rows per status id
-  progress: Progress             // matching work only; sprint includes stories
+  progress: Progress             // work only for hierarchy, all rows otherwise
 }
 ```
 Aggregate before hydrating headers. A matching hierarchy header produces
@@ -285,8 +285,10 @@ a group even without rows; matching descendants include their header even
 outside the project/filter. Progress is scoped to the filter, distinct from
 the header's own global progress. For sprint grouping use the sprint id or
 `none` for every matching row; the client merges active/planned sprints and
-the backlog drop target. No zero-count synthetic groups are required from
-the server. The client fetches rows only on expansion, intersecting the
+the backlog drop target. `status` groups all rows by status ID, e.g. to
+count one's open reports without loading their contents. No zero-count
+synthetic groups are required from the server. The client fetches rows
+only on expansion, intersecting the
 filter with the selected group and permitted row types, retaining pagination.
 The tree reads epic groups then story groups filtered to the selected epic
 (including `none`); ungrouped work stays reachable. Expansion preferences

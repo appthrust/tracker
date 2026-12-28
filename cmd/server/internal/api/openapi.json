@@ -1677,6 +1677,104 @@
         }
       }
     },
+    "/issue-groups": {
+      "get": {
+        "operationId": "listIssueGroups",
+        "summary": "listIssueGroups",
+        "description": "Authorization: any authenticated user. Aggregate all matches of the /issues filter, without pagination. Epic and story groups include matching headers even without rows, and headers of matching rows even outside the filter. Issues at or above the grouping level are not rows. Hierarchy groups are ordered by header number, then none. Sprint and status groups include every matched row.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/IssueGroupSummary"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "groupBy",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "epic",
+                "story",
+                "sprint",
+                "status"
+              ]
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Filter"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
     "/issues": {
       "get": {
         "operationId": "listIssues",
@@ -6828,7 +6926,7 @@
       },
       "Progress": {
         "type": "object",
-        "description": "Counts non-deleted descendant work items at any depth; canceled work items are excluded from total.",
+        "description": "Counts issues and their estimate points, excluding canceled issues from totals. On epic and story summaries this covers non-deleted descendant work items at any depth.",
         "properties": {
           "total": {
             "type": "integer",
@@ -6921,6 +7019,59 @@
           "identifier",
           "title",
           "statusId"
+        ],
+        "additionalProperties": false
+      },
+      "IssueGroupSummary": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "description": "Epic, story, sprint or status ID; none for ungrouped issues.",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              },
+              {
+                "const": "none"
+              }
+            ]
+          },
+          "header": {
+            "description": "The epic or story with its global progress; null for none, sprint and status groups.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "All matching rows, including canceled rows but excluding hierarchy headers."
+          },
+          "byStatus": {
+            "type": "object",
+            "description": "Row counts keyed by status ID.",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "progress": {
+            "$ref": "#/components/schemas/Progress",
+            "description": "Filtered work items for epic and story groups, all filtered rows for sprint and status groups."
+          }
+        },
+        "required": [
+          "key",
+          "header",
+          "count",
+          "byStatus",
+          "progress"
         ],
         "additionalProperties": false
       },

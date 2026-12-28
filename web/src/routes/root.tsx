@@ -3,7 +3,8 @@ import { createRootRouteWithContext, notFound, Outlet, useRouter, type ErrorComp
 import { FileQuestion } from 'lucide-react'
 import { useEffect } from 'react'
 import { isTrackerError } from '../api/tracker'
-import { agentsQuery, inboxQuery, labelsQuery, meQuery, projectsQuery, sprintsQuery, statusesQuery, viewsQuery, workspaceQuery } from '../api/queries'
+import { agentsQuery, inboxQuery, labelsQuery, meQuery, projectsQuery, sprintsQuery, statusesQuery, useIssueRefresh, viewsQuery, workspaceQuery } from '../api/queries'
+import { ReferenceProvider } from '../features/issues/use-reference'
 import { useText } from '../i18n'
 import { Shell } from '../shell/shell'
 import { EmptyState, LinkButton, Loading, LoadFailed, useDocumentTitle } from '../ui'
@@ -28,7 +29,7 @@ export function NotFound() {
         title={t('tracker.notFound.title')}
         body={t('tracker.notFound.body')}
         action={
-          <LinkButton href={paths.home} tone="primary">
+          <LinkButton href={paths.issues} tone="primary">
             {t('tracker.notFound.home')}
           </LinkButton>
         }
@@ -73,6 +74,17 @@ function RootPending() {
   )
 }
 
+function TrackerRoot() {
+  useIssueRefresh()
+  return (
+    <ReferenceProvider>
+      <Shell>
+        <Outlet />
+      </Shell>
+    </ReferenceProvider>
+  )
+}
+
 export const rootRoute = createRootRouteWithContext<RouterContext>()({
   // `GET /me` first (it proves the session), then the reference data every screen reads (workspace is created lazily on first read).
   // Projects, sprints, agents and the inbox are prefetched, not required: a failing `GET /projects`, `GET /sprints`, `GET /agents` or `GET /inbox` leaves every screen usable without them.
@@ -90,11 +102,7 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
       client.prefetchQuery(inboxQuery),
     ])
   },
-  component: () => (
-    <Shell>
-      <Outlet />
-    </Shell>
-  ),
+  component: TrackerRoot,
   errorComponent: RootError,
   pendingComponent: RootPending,
   notFoundComponent: NotFound,

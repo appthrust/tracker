@@ -1,7 +1,7 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { createContext, createElement, useContext, useMemo, type ReactNode } from 'react'
 import { agentsQuery, labelsQuery, meQuery, projectsQuery, statusesQuery, viewsQuery, workspaceQuery } from '../../api/queries'
-import type { Agent, Label, Project, Status } from '../../api/tracker'
+import type { Agent, Label, Me, Project, Status, View, Workspace } from '../../api/tracker'
 import { orderStatuses } from '../../model/issues'
 
 const NO_PROJECTS: Project[] = []
@@ -18,7 +18,7 @@ const NO_AGENTS: Agent[] = []
  * Likewise `agents` includes disabled ones and `activeAgents` is what the
  * assignee picker and mentions offer.
  */
-export function useReference() {
+function useReferenceData() {
   const { data: me } = useSuspenseQuery(meQuery)
   const { data: workspace } = useSuspenseQuery(workspaceQuery)
   const { data: rawStatuses } = useSuspenseQuery(statusesQuery)
@@ -37,4 +37,33 @@ export function useReference() {
     const activeAgents = sortedAgents.filter((agent) => !agent.disabled)
     return { me, workspace, statuses, labels, views, statusById, labelById, projects: sortedProjects, activeProjects, projectById, agents: sortedAgents, activeAgents }
   }, [me, workspace, rawStatuses, labels, views, projects, agents])
+}
+
+// One set of query observers and lookup tables for the entire issue surface,
+// independent of how many rows and inline editors are mounted.
+interface ReferenceData {
+  me: Me
+  workspace: Workspace
+  statuses: Status[]
+  statusById: Map<string, Status>
+  labels: Label[]
+  labelById: Map<string, Label>
+  views: View[]
+  projects: Project[]
+  activeProjects: Project[]
+  projectById: Map<string, Project>
+  agents: Agent[]
+  activeAgents: Agent[]
+}
+
+const ReferenceContext = createContext<ReferenceData | null>(null)
+
+export function ReferenceProvider({ children }: { children: ReactNode }) {
+  return createElement(ReferenceContext.Provider, { value: useReferenceData() }, children)
+}
+
+export function useReference() {
+  const data = useContext(ReferenceContext)
+  if (!data) throw new Error('Missing Tracker reference provider')
+  return data
 }

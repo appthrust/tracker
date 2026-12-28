@@ -9,6 +9,7 @@ import { trackerRoutes } from '../../dev/mock-tracker'
 import type { I18nProvider } from '../../i18n'
 import { ergoInputSHA256 } from '../../model/ergo'
 import type { AssigneePicker } from './properties'
+import type { ReferenceProvider } from './use-reference'
 
 // The real picker and dialog against the in-repo mock.
 const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://tracker.test/', pretendToBeVisual: true })
@@ -20,6 +21,7 @@ type App = {
   issueQuery: typeof issueQuery
   I18nProvider: typeof I18nProvider
   AssigneePicker: typeof AssigneePicker
+  ReferenceProvider: typeof ReferenceProvider
 }
 let app: App
 
@@ -64,7 +66,7 @@ const saved = Object.getOwnPropertyDescriptors(globalThis) as Record<string, Pro
 beforeAll(async () => {
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
   // Not static: Radix and React Query decide while loading whether a DOM exists, so they load after it is installed.
-  app = { ...(await import('react-dom/client')), ...(await import('@tanstack/react-query')), ...(await import('../../api/queries')), ...(await import('../../i18n')), ...(await import('./properties')) }
+  app = { ...(await import('react-dom/client')), ...(await import('@tanstack/react-query')), ...(await import('../../api/queries')), ...(await import('../../i18n')), ...(await import('./properties')), ...(await import('./use-reference')) }
 })
 afterAll(() => {
   dom.window.close()
@@ -132,7 +134,9 @@ async function openPicker(variant: 'row' | 'chip'): Promise<HTMLElement> {
       <app.I18nProvider language="en">
         <app.QueryClientProvider client={client}>
           <Suspense fallback={null}>
-            <Harness variant={variant} />
+            <app.ReferenceProvider>
+              <Harness variant={variant} />
+            </app.ReferenceProvider>
           </Suspense>
         </app.QueryClientProvider>
       </app.I18nProvider>

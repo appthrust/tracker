@@ -151,7 +151,7 @@ export function ReportPage({ version }: { version?: string }) {
             </p>
           ) : null}
           <div className="flex items-center justify-end gap-3 border-t border-line pt-4">
-            <HrefLink href={paths.home} className="text-sm text-stone-600 hover:text-stone-900">
+            <HrefLink href={paths.issues} className="text-sm text-stone-600 hover:text-stone-900">
               {t('tracker.common.cancel')}
             </HrefLink>
             <Button type="submit" tone="primary" loading={create.isPending || shots.uploading}>

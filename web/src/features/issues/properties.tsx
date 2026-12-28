@@ -388,9 +388,10 @@ export function EstimatePicker({ issue, variant = 'chip' }: { issue: IssueSummar
  */
 export function useSprintOptions(issues: readonly IssueSummary[], enabled: boolean) {
   const { t } = useText()
-  const sprints = useQuery(sprintsQuery).data ?? []
-  const open = sprints.filter((sprint) => sprint.state !== 'closed')
-  const members = useQuery({ ...allIssuesQuery({ sprint: open.map((sprint) => sprint.id) }, 'number'), enabled: enabled && open.length > 0 })
+  const sprints = useQuery({ ...sprintsQuery, enabled }).data ?? []
+  const open = enabled ? sprints.filter((sprint) => sprint.state !== 'closed') : []
+  const members = useQuery({ ...allIssuesQuery({ sprint: open.map((sprint) => sprint.id) }, 'number'), enabled: open.length > 0 })
+  if (!enabled) return { options: [], sprints, loading: false }
   const reason = (sprint: Sprint | null) => {
     const problem = issues.map((issue) => sprintChoiceProblem(issue, sprint, sprint ? (members.data?.items ?? []).filter((member) => member.sprint?.id === sprint.id) : [])).find(Boolean)
     return problem ? t(`tracker.sprint.problem.${problem}`) : undefined

@@ -9,11 +9,10 @@ import { ChevronDown, ChevronRight, CircleDashed, Plus } from 'lucide-react'
 import { velocityQuery } from '../../api/queries'
 import type { IssueSummary, Sprint, SprintRef } from '../../api/tracker'
 import { useText } from '../../i18n'
-import { scopeOf, sprintChoiceProblem, suggestedCommitment, type SprintSection } from '../../model/sprints'
+import { sprintChoiceProblem, suggestedCommitment, type SprintSection } from '../../model/sprints'
 import { paths } from '../../routes/paths'
 import { cn, HrefLink, showToast } from '../../ui'
 import { useIssueEditor } from '../issues/properties'
-import { useReference } from '../issues/use-reference'
 import { SprintIcon, SprintStateBadge, sprintDates, unitValue } from './sprint-ui'
 
 const isFullSprint = (sprint: Sprint | SprintRef): sprint is Sprint => 'current' in sprint
@@ -40,6 +39,7 @@ export function useSprintMove() {
 export function SprintHeading({
   section,
   count,
+  scope,
   collapsed,
   onToggle,
   onNew,
@@ -47,17 +47,16 @@ export function SprintHeading({
 }: {
   section: SprintSection
   count: number
+  scope: number
   collapsed: boolean
   onToggle: () => void
   onNew: () => void
   variant: 'section' | 'lane'
 }) {
   const { t, locale } = useText()
-  const { statusById } = useReference()
   const sprint = section.sprint
   const velocity = useQuery({ ...velocityQuery('points'), enabled: sprint !== null && sprint.state !== 'closed' })
   const name = sprint ? sprint.name : t('tracker.sprint.backlog')
-  const scope = sprint && isFullSprint(sprint) ? sprint.current.scopePoints : scopeOf(section.issues, (statusId) => statusById.get(statusId)?.category, 'points')
   const suggested = sprint && isFullSprint(sprint) && sprint.state !== 'closed' ? suggestedCommitment(velocity.data?.averagePerWeek ?? null, sprint.lengthWeeks) : null
   const regionId = `group-rows-${section.key}`
   return (

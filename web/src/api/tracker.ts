@@ -299,7 +299,7 @@ export type Filter = {
 /** updated/created: desc; priority: urgent→none then updated desc; number: asc; estimate: XL→XS, none last, then updated desc. */
 export type Sort = 'updated' | 'created' | 'priority' | 'number' | 'estimate'
 export type ViewLayout = 'list' | 'board'
-/** Client-side sectioning of a list or board by the issues' derived `epic` or `story`, or by sprint (backlog last). */
+/** List or board grouping by the derived `epic` or `story`, or by sprint (backlog last). */
 export type GroupBy = 'none' | 'epic' | 'story' | 'sprint'
 export type View = { id: string; name: string; owner: Actor; shared: boolean; layout: ViewLayout; groupBy: GroupBy; filter: Filter; sort: Sort; position: number; createdAt: string; updatedAt: string }
 

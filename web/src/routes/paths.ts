@@ -1,19 +1,23 @@
-// Every tracker URL. List-like pages (`/`, `/board`, `/reported`,
+// Every tracker URL. List-like pages (`/issues`, `/board`, `/reported`,
 // `/current-sprint`, `/sprints/<id>`, `/views/<id>`) carry their state in the
 // query: `filter` (API.md Filter as JSON), `sort`, `layout` (built-in views,
 // sprints and views), `group` (`epic`, `story` or `sprint`; absent = the
 // page's default, `none` overrides a view's grouping), `issue` (the side
 // panel's active tab; the other open tabs are the browser tab's, not the
-// URL's) and, on `/`, `/board`, `/reported` and `/epics`, `project` — the
-// project scope (a project id or `none`; absent = all projects), kept out of
-// `filter` so a scoped link stays readable.
+// URL's) and, on `/issues`, `/board`, `/reported` and `/epics`, `project` —
+// the project scope (a project id or `none`; absent = all projects), kept out
+// of `filter` so a scoped link stays readable. `/` is the home page and takes
+// none of them; older list links to it redirect to `/issues` (pages.tsx).
 import type { Filter, GroupBy, Sort, ViewLayout } from '../api/tracker'
 import { compactFilter, GROUP_BYS, SORTS } from '../model/issues'
 
 export type ListSearch = { filter?: string; sort?: string; layout?: string; group?: string; issue?: string; project?: string }
 
 export const paths = {
+  /** The daily start page: short previews of the queues, never a list. */
   home: '/',
+  /** Every issue, as a list. */
+  issues: '/issues',
   board: '/board',
   /** Built-in "Reported by me" view (issues-page.tsx `REPORTED_VIEW`); not a stored View. */
   reported: '/reported',
@@ -48,6 +52,13 @@ export function validateListSearch(search: Record<string, unknown>): ListSearch 
     if (typeof search[key] === 'string' && search[key]) out[key] = search[key] as string
   }
   return out
+}
+
+/** Old root links carrying list state remain lists, even when the filter is explicitly empty. */
+export function legacyListTarget(raw: Record<string, unknown>) {
+  // The router merges validated values over the original query, including unrelated parameters.
+  const search = validateListSearch(raw)
+  if (Object.keys(search).length > 0) return { to: paths.issues, search, replace: true }
 }
 
 /** The URL `filter` param as a Filter; malformed JSON is no filter. */

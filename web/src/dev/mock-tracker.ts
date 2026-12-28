@@ -38,6 +38,7 @@
 // like the live install). MOCK_DIRECTORY=absent makes `GET /people` answer
 // `source: unavailable`. The issue cursor is base64url(offset), opaque to the SPA.
 import { AsyncLocalStorage } from 'node:async_hooks'
+import type { IssueGroupSummary } from '../api/issue-groups'
 import type {
   Activity,
   ActivityField,
@@ -838,14 +839,7 @@ function progressOf(issue: StoredIssue): Progress | null {
     const children = live().filter((candidate) => candidate.parentId !== null && frontier.includes(candidate.parentId) && !seen.has(candidate.id))
     for (const child of children) {
       seen.add(child.id)
-      if (levelOf(child.type) !== 0 || categoryOf(child.statusId) === 'canceled') continue
-      const points = child.estimate ? SIZE_POINTS[child.estimate] : 0
-      progress.total++
-      progress.points.total += points
-      if (categoryOf(child.statusId) === 'completed') {
-        progress.completed++
-        progress.points.completed += points
-      }
+      if (levelOf(child.type) === 0) countProgress(progress, child)
     }
     frontier = children.map((child) => child.id)
   }
@@ -853,6 +847,18 @@ function progressOf(issue: StoredIssue): Progress | null {
 }
 
 const categoryOf = (statusId: string) => state.statuses.find((status) => status.id === statusId)?.category
+
+function countProgress(progress: Progress, item: Pick<IssueSummary, 'statusId' | 'estimate'>) {
+  const category = categoryOf(item.statusId)
+  if (category === 'canceled') return
+  const points = item.estimate ? SIZE_POINTS[item.estimate] : 0
+  progress.total++
+  progress.points.total += points
+  if (category === 'completed') {
+    progress.completed++
+    progress.points.completed += points
+  }
+}
 
 // --- sprints --------------------------------------------------------------------
 
@@ -1233,6 +1239,55 @@ function isProblem(value: unknown): value is Problem {
 
 // --- handlers ---------------------------------------------------------------
 
+function matchingIssues(filter: Filter) {
+  const me = who().actor.sub
+  const activeSprintId = activeSprint()?.id ?? null
+  const descriptions = new Map(state.issues.map((issue) => [issue.id, issue.description]))
+  const context = {
+    me,
+    statuses: state.statuses,
+    description: (candidate: IssueSummary) => descriptions.get(candidate.id) ?? '',
+    activeSprintId,
+    raisedOpenRequest: (candidate: IssueSummary) => state.requests.some((stored) => stored.issueId === candidate.id && stored.state === 'open' && stored.fromSub === me),
+  }
+  return live().map(summary).filter((issue) => matchesFilter(issue, filter, context))
+}
+
+function issueGroups(url: URL): Response {
+  const dimension = url.searchParams.get('groupBy')
+  if (dimension !== 'epic' && dimension !== 'story' && dimension !== 'sprint' && dimension !== 'status') return invalid('groupBy', 'Expected epic, story, sprint or status')
+  const hierarchy = dimension === 'epic' || dimension === 'story'
+  const filter = parseFilter(url.searchParams.get('filter'))
+  if (isProblem(filter)) return invalid(filter.path, filter.message)
+  const groups = new Map<string, IssueGroupSummary>()
+  const ensure = (key: string) => {
+    let group = groups.get(key)
+    if (!group) {
+      group = { key, header: null, count: 0, byStatus: {}, progress: { total: 0, completed: 0, points: { total: 0, completed: 0 } } }
+      groups.set(key, group)
+    }
+    return group
+  }
+  for (const issue of matchingIssues(filter)) {
+    if (hierarchy && levelOf(issue.type) >= levelOf(dimension)) {
+      if (issue.type === dimension) ensure(issue.id).header = issue
+      continue
+    }
+    const group = ensure(dimension === 'status' ? issue.statusId : (issue[dimension]?.id ?? 'none'))
+    group.count++
+    group.byStatus[issue.statusId] = (group.byStatus[issue.statusId] ?? 0) + 1
+    if (!hierarchy || levelOf(issue.type) === 0) countProgress(group.progress, issue)
+  }
+  const items = [...groups.values()]
+  if (hierarchy) {
+    for (const group of items) {
+      if (group.key !== 'none' && !group.header) group.header = summary(issueById(group.key)!)
+    }
+    items.sort((a, b) => (a.header?.number ?? Infinity) - (b.header?.number ?? Infinity))
+  }
+  return json({ items })
+}
+
 function listIssues(url: URL): Response {
   const filter = parseFilter(url.searchParams.get('filter'))
   if (isProblem(filter)) return invalid(filter.path, filter.message)
@@ -1244,19 +1299,7 @@ function listIssues(url: URL): Response {
   const cursorParam = url.searchParams.get('cursor')
   const offset = cursorParam ? Number(Buffer.from(cursorParam, 'base64url').toString('utf8')) : 0
   if (!Number.isInteger(offset) || offset < 0) return invalid('cursor', 'cursor is not valid')
-  const descriptions = new Map(state.issues.map((issue) => [issue.id, issue.description]))
-  const matching = live()
-    .map(summary)
-    .filter((issue) =>
-      matchesFilter(issue, filter, {
-        me: who().actor.sub,
-        statuses: state.statuses,
-        description: (candidate) => descriptions.get(candidate.id) ?? '',
-        activeSprintId: activeSprint()?.id ?? null,
-        raisedOpenRequest: (candidate) => state.requests.some((stored) => stored.issueId === candidate.id && stored.state === 'open' && stored.fromSub === who().actor.sub),
-      })
-    )
-    .sort(compareIssues(sort))
+  const matching = matchingIssues(filter).sort(compareIssues(sort))
   const page = matching.slice(offset, offset + limit)
   const next = offset + limit < matching.length ? Buffer.from(String(offset + limit), 'utf8').toString('base64url') : null
   return json({ items: page, nextCursor: next })
@@ -2405,6 +2448,7 @@ async function routes(request: Request, url: URL, route: string): Promise<Respon
   }
 
   // Issues
+  if (route === 'GET /issue-groups') return issueGroups(url)
   if (route === 'GET /issues') return listIssues(url)
   if (route === 'POST /issues') return createIssue(request)
   if ((match = route.match(/^GET \/issues\/([^/]+)$/))) {

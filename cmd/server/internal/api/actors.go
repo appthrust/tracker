@@ -85,6 +85,10 @@ func responseActors(body any) actorProjection {
 		for i := range v.Items {
 			issue(&v.Items[i])
 		}
+	case items[domain.IssueGroupSummary]:
+		for i := range v.Items {
+			issue(v.Items[i].Header)
+		}
 	case *domain.Comment:
 		comment(v)
 	case *domain.Attachment:

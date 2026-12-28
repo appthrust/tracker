@@ -102,6 +102,9 @@ func TestAccessKeyActsAsItsUserWithinScopeAndProject(t *testing.T) {
 		code                       string
 	}{
 		{"read", assertion("pj-test", user("admin"), scopeRead), "GET", "/issues/" + issue.ID, nil, 200, ""},
+		{"read groups", assertion("pj-test", user("admin"), scopeRead), "GET", "/issue-groups?groupBy=epic", nil, 200, ""},
+		{"write scope cannot read groups", assertion("pj-test", user("admin"), scopeWrite), "GET", "/issue-groups?groupBy=status", nil, 403, "insufficient_scope"},
+		{"other project groups", assertion("pj-other", user("admin"), scopeRead), "GET", "/issue-groups?groupBy=story", nil, 401, "unauthenticated"},
 		{"read scope cannot write", assertion("pj-test", user("admin"), scopeRead), "POST", "/issues", issue2, 403, "insufficient_scope"},
 		{"write scope cannot read", assertion("pj-test", user("admin"), scopeWrite), "GET", "/issues", nil, 403, "insufficient_scope"},
 		{"other project", assertion("pj-other", user("admin"), scopeRead, scopeWrite), "GET", "/issues", nil, 401, "unauthenticated"},

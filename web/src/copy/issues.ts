@@ -75,6 +75,8 @@ export const issueMessages = defineDashboardMessages({
   'tracker.list.noMatchBody': { defaultMessage: 'Remove a filter or clear them all.', translations: { ja: '絞り込みを外すか、すべて解除してください。' } },
   'tracker.list.layout': { defaultMessage: 'Layout', translations: { ja: '表示' } },
   'tracker.list.layoutList': { defaultMessage: 'List', translations: { ja: 'リスト' } },
+  'tracker.list.noNestedWork': { defaultMessage: 'No matching work under this story.', translations: { ja: 'このストーリーの配下に該当する課題はありません。' } },
+  'tracker.list.loaded': { defaultMessage: '{loaded} of {count} loaded', translations: { ja: '{count} 件中 {loaded} 件を読み込み済み' } },
 
   'tracker.filter.search': { defaultMessage: 'Search issues', translations: { ja: '課題を検索' } },
   'tracker.filter.searchPlaceholder': { defaultMessage: 'Filter by text…', translations: { ja: 'テキストで絞り込む…' } },

@@ -667,7 +667,7 @@ function PropertiesSidebar({ issue }: { issue: Issue }) {
         tone="danger"
         pending={remove.isPending}
         error={remove.error}
-        onConfirm={() => remove.mutate(issue.id, { onSuccess: () => void navigate({ to: paths.home } as never) })}
+        onConfirm={() => remove.mutate(issue.id, { onSuccess: () => void navigate({ to: paths.issues } as never) })}
       />
     </div>
   )

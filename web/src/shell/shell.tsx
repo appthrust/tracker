@@ -1,5 +1,5 @@
-// App frame: a Linear-style sidebar (workspace, inbox with its count, issues,
-// board, epics, sprints and the built-in "Current sprint" view, the built-in
+// App frame: a Linear-style sidebar (workspace, home, inbox with its count,
+// issues, board, epics, sprints and the built-in "Current sprint" view, the built-in
 // agent views "Agents at work" and "Waiting for people", report, the built-in
 // "Reported by me" view with its open count, projects, saved views,
 // settings, keyboard hint, language, app switcher, the signed-in person)
@@ -12,9 +12,11 @@
 import { AppSwitcher } from '@appthrust/app-launcher'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { Bookmark, Bot, Bug, Columns3, Command, Hand, Inbox, Languages, List, Menu, Plus, Search, Settings, SquareKanban, UserRoundPen, X, Zap } from 'lucide-react'
+import { Bookmark, Bot, Bug, Columns3, Command, Hand, House, Inbox, Languages, List, Menu, Plus, Search, Settings, SquareKanban, UserRoundPen, X, Zap } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { inboxQuery, REPORTED_OPEN_CAP, reportedOpenQuery, sprintsQuery } from '../api/queries'
+import { issueGroupsQuery } from '../api/issue-groups'
+import { inboxQuery, sprintsQuery } from '../api/queries'
+import type { Filter } from '../api/tracker'
 import { FILTER_INPUT_ID } from '../features/issues/filter-bar'
 import { NewIssueDialog } from '../features/issues/new-issue-dialog'
 import { CreateProjectDialog, ProjectSwatch } from '../features/issues/projects'
@@ -28,6 +30,8 @@ import { useSession } from './use-session'
 
 const NAV_LINK = 'flex h-8 items-center gap-2 rounded-md px-2 text-[13px] text-stone-600 hover:bg-stone-200/50 hover:text-stone-900 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-stone-400'
 const NAV_ACTIVE = { className: 'bg-stone-200/70 font-medium text-stone-900 [&_svg]:text-stone-600' }
+/** The open issues the caller reported; the sidebar only counts them. */
+const REPORTED_OPEN: Filter = { reporter: ['me'], category: ['backlog', 'unstarted', 'started'] }
 /** G then S must follow within this window. */
 const SEQUENCE_MS = 1200
 
@@ -99,14 +103,13 @@ export function Shell({ children }: { children: ReactNode }) {
   const [creatingProject, setCreatingProject] = useState(false)
   const navigate = useNavigate()
   const scope = useUi((state) => state.scope)
-  const reportedOpen = useQuery(reportedOpenQuery).data
-  const reportedOpenCount = reportedOpen ? (reportedOpen.nextCursor ? `${REPORTED_OPEN_CAP}+` : String(reportedOpen.items.length)) : undefined
+  const reportedOpenCount = useQuery(issueGroupsQuery(REPORTED_OPEN, 'status')).data?.reduce((sum, group) => sum + group.count, 0)
   const activeSprint = useQuery(sprintsQuery).data?.find((sprint) => sprint.state === 'active')
   const inboxCount = useQuery(inboxQuery).data?.length
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   // A project in the sidebar scopes the board, the epics overview or "Reported by me" while it is open, else the list.
-  const listPath = pathname === paths.board || pathname === paths.reported || pathname === paths.epics ? pathname : paths.home
-  const onList = pathname === paths.home || pathname === paths.board || pathname === paths.reported || pathname === paths.epics
+  const listPath = pathname === paths.board || pathname === paths.reported || pathname === paths.epics ? pathname : paths.issues
+  const onList = pathname === listPath
   useGlobalKeys()
 
   const sidebar = (
@@ -142,6 +145,10 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       <nav aria-label={t('tracker.nav.label')} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
         <div className="space-y-0.5">
+          <HrefLink href={paths.home} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
+            <House aria-hidden />
+            {t('tracker.nav.home')}
+          </HrefLink>
           <HrefLink href={paths.inbox} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <Inbox aria-hidden />
             <span className="truncate">{t('tracker.nav.inbox')}</span>
@@ -154,7 +161,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <Kbd className="ml-auto">G I</Kbd>
             )}
           </HrefLink>
-          <HrefLink href={listHref(paths.home, { project: scope })} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
+          <HrefLink href={listHref(paths.issues, { project: scope })} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <List aria-hidden />
             {t('tracker.nav.issues')}
           </HrefLink>
@@ -176,6 +183,8 @@ export function Shell({ children }: { children: ReactNode }) {
             <span className="truncate">{t('tracker.nav.currentSprint')}</span>
             {activeSprint ? <span className="ml-auto max-w-20 truncate text-[11px] text-stone-400">{activeSprint.name}</span> : null}
           </HrefLink>
+        </div>
+        <div className="space-y-0.5">
           <HrefLink href={paths.atWork} className={NAV_LINK} activeProps={NAV_ACTIVE} activeOptions={{ includeSearch: false }} onClick={() => setMenuOpen(false)}>
             <Bot aria-hidden />
             <span className="truncate">{t('tracker.nav.atWork')}</span>
